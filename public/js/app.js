@@ -33,7 +33,6 @@ const ICONS = {
   down: 'M10 4.5v11m-4-4 4 4 4-4',
   next: 'M8 5l5 5-5 5',
   info: 'M10 17.5a7.5 7.5 0 1 0 0-15 7.5 7.5 0 0 0 0 15ZM10 9.25v4.25M10 6.5h.01',
-  clock: 'M10 17.5a7.5 7.5 0 1 0 0-15 7.5 7.5 0 0 0 0 15ZM10 6v4.25l2.75 1.5',
   search: 'm14.5 14.5 3 3M9 15.5a6.5 6.5 0 1 1 0-13 6.5 6.5 0 0 1 0 13Z',
   globe: 'M10 17.5a7.5 7.5 0 1 0 0-15 7.5 7.5 0 0 0 0 15ZM2.5 10h15M10 2.5c2 2.2 3 4.7 3 7.5s-1 5.3-3 7.5c-2-2.2-3-4.7-3-7.5s1-5.3 3-7.5Z',
   wifi: 'M10 15.5h.01M7.5 13a3.5 3.5 0 0 1 5 0M5 10.5a7 7 0 0 1 10 0M2.6 8a10.5 10.5 0 0 1 14.8 0',
@@ -717,7 +716,10 @@ function renderNearby() {
   $('filter').closest('.filter').classList.toggle('idle', all.length < 4 && !q);
   document.title = all.length ? `(${all.length}) Sharerare` : 'Sharerare';
 
-  // The empty state is one line: what is going on, and what to do behind (i).
+  // With nothing to list, Nearby is one line: what is going on, and what to do
+  // behind (i). Its header comes back with the first row, or while the list is
+  // narrowed (so the filter and "Show all" stay in reach).
+  $('nearby-group').classList.toggle('scoped', !!q || !!only);
   const empty = $('nearby-empty');
   const peers = shownPeers();
   const live = peers.filter((p) => p.state === 'connected');
@@ -742,9 +744,9 @@ function renderNearby() {
     sig = `linking:${who}`;
     build = () => [tell('linking', `Linking to ${who}…`, 'Found on this network. Setting up a direct link.')];
   } else if (peers.length) {
-    // Found, but no direct link. The line under the device chips says why.
-    sig = 'lost';
-    build = () => [tell('nolink', 'No link yet', `What ${peers.length === 1 ? 'the other device shares' : 'the other devices share'} appears here once a direct link is up.`)];
+    // Found, but no direct link. The line under the device chips says so, and why.
+    empty.hidden = true;
+    return;
   } else {
     sig = 'alone';
     build = () => [tell('wifi', 'Open Sharerare on another device on this Wi‑Fi', 'It appears here by itself. Not showing up? Use “Pair a device” at the top.')];
@@ -797,7 +799,6 @@ function renderMine() {
     update: updateMine,
   });
   tick($('mine-count'), items.length);
-  $('mine-empty').hidden = items.length > 0;
 }
 
 // ----- "Download all": acts on what the list currently shows
@@ -1207,7 +1208,6 @@ function renderLog(fresh = false) {
     return li;
   }));
   tick($('log-count'), activity.length);
-  $('log-empty').hidden = activity.length > 0;
   $('log-clear').hidden = !activity.length;
   const more = $('log-more');
   more.hidden = activity.length <= LOG_SHOWN;
@@ -1421,6 +1421,8 @@ if (!('RTCPeerConnection' in window)) {
   mesh.setRooms(rooms());
 }
 render();
+// Sections that show up later come in quietly, not with the first-paint pour.
+setTimeout(() => document.documentElement.classList.add('settled'), 1200);
 
 // Handy when debugging from the console; holds no secrets.
 window.sharerare = { mesh, shelf };

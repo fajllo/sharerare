@@ -287,6 +287,18 @@ button.from:hover { color: var(--ink); }
 
 .empty { margin: 4px 0 0; padding: 12px 2px 0; border-top: 1px solid var(--line); color: var(--ink-3); font-size: 13px; }
 
+/* A section is on the page when something is in it. Until then "Shared by you"
+   and "Activity" are not there, and Nearby is its one line with no header.
+   :has() waits for a leaving row to be gone, so exits still play. */
+#mine-group:not(:has(.row)), #log-group:not(:has(.log-row)) { display: none; }
+#nearby-group:not(:has(.row)):not(.scoped) { margin-top: 22px; }
+#nearby-group:not(:has(.row)):not(.scoped) .group-head { display: none; }
+#nearby-group:not(:has(.row)):not(.scoped) .empty { margin: 0; padding-top: 0; border-top: 0; }
+#nearby-group:not(:has(.row)):not(.scoped):has(.empty[hidden]) { display: none; }
+.settled .group.reveal { animation: group-in var(--t-std) var(--ease-out); }
+@keyframes group-in { from { opacity: 0; } }
+.group-head .tell { align-items: center; gap: 8px; }
+
 /* ---------- tells ----------
    One line that says what is going on: a glyph, a few words, and the rest
    behind (i). Glyphs are drawn in ink, never in a state colour. */

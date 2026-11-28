@@ -32,6 +32,15 @@ const ICONS = {
   up: 'M10 15.5v-11m-4 4 4-4 4 4',
   down: 'M10 4.5v11m-4-4 4 4 4-4',
   next: 'M8 5l5 5-5 5',
+  info: 'M10 17.5a7.5 7.5 0 1 0 0-15 7.5 7.5 0 0 0 0 15ZM10 9.25v4.25M10 6.5h.01',
+  clock: 'M10 17.5a7.5 7.5 0 1 0 0-15 7.5 7.5 0 0 0 0 15ZM10 6v4.25l2.75 1.5',
+  search: 'm14.5 14.5 3 3M9 15.5a6.5 6.5 0 1 1 0-13 6.5 6.5 0 0 1 0 13Z',
+  globe: 'M10 17.5a7.5 7.5 0 1 0 0-15 7.5 7.5 0 0 0 0 15ZM2.5 10h15M10 2.5c2 2.2 3 4.7 3 7.5s-1 5.3-3 7.5c-2-2.2-3-4.7-3-7.5s1-5.3 3-7.5Z',
+  wifi: 'M10 15.5h.01M7.5 13a3.5 3.5 0 0 1 5 0M5 10.5a7 7 0 0 1 10 0M2.6 8a10.5 10.5 0 0 1 14.8 0',
+  inbox: 'M3.5 11.5 5.7 5.3a1.2 1.2 0 0 1 1.1-.8h6.4a1.2 1.2 0 0 1 1.1.8l2.2 6.2m-13 0v3A1.5 1.5 0 0 0 5 16h10a1.5 1.5 0 0 0 1.5-1.5v-3m-13 0h3.75l.75 1.75h4l.75-1.75h3.75',
+  // The logo's two devices, with the line between them still being made, or broken.
+  linking: 'M1.75 10a2 2 0 1 0 4 0 2 2 0 1 0-4 0ZM14.25 10a2 2 0 1 0 4 0 2 2 0 1 0-4 0ZM8 10h.01M10 10h.01M12 10h.01',
+  nolink: 'M1.75 10a2 2 0 1 0 4 0 2 2 0 1 0-4 0ZM14.25 10a2 2 0 1 0 4 0 2 2 0 1 0-4 0ZM8.6 13.25l2.8-6.5',
 };
 function icon(name, cls) {
   const svg = document.createElementNS(NS, 'svg');
@@ -43,6 +52,93 @@ function icon(name, cls) {
   svg.append(path);
   return svg;
 }
+
+// A tell: one line that says what is going on. A glyph, a few words, and the
+// rest behind (i). The rest is always in the page for screen readers; the tip
+// shows it to everyone else.
+let tellSeq = 0;
+function tell(glyph, words, rest) {
+  const node = el('span', { class: 'tell' }, icon(glyph, 'tell-icon'), el('span', { class: 'tell-text' }, words));
+  if (rest) {
+    const id = `tell-${++tellSeq}`;
+    node.append(
+      el('button', { class: 'tell-more', type: 'button', 'aria-label': 'More about this', 'aria-describedby': id, 'aria-expanded': 'false' }, icon('info')),
+      el('span', { class: 'tell-rest', id }, rest));
+  }
+  return node;
+}
+
+// The tip: the rest of a tell. With a mouse it follows hover and keyboard
+// focus; a click or a tap toggles it and it then stays until dismissed.
+const tip = el('div', { class: 'tip', 'aria-hidden': 'true' });
+document.body.append(tip);
+const tipState = { host: null, pinned: false, timer: 0, snoozed: null };
+const tellOf = (target) => {
+  const host = target?.closest?.('.tell');
+  return host?.querySelector('.tell-rest') ? host : null;
+};
+function openTip(host, pinned) {
+  clearTimeout(tipState.timer);
+  if (tipState.host && tipState.host !== host) tipState.host.querySelector('.tell-more')?.setAttribute('aria-expanded', 'false');
+  tipState.host = host;
+  tipState.pinned = pinned;
+  tip.textContent = host.querySelector('.tell-rest').textContent;
+  host.querySelector('.tell-more').setAttribute('aria-expanded', 'true');
+  // Under the line and inside the window; above it when there is no room below.
+  const edge = 12;
+  const box = host.getBoundingClientRect();
+  const width = tip.offsetWidth;
+  const height = tip.offsetHeight;
+  const below = box.bottom + 6 + height <= innerHeight - edge || box.top - 6 - height < edge;
+  const left = Math.max(edge, Math.min(box.left, document.documentElement.clientWidth - width - edge));
+  tip.style.left = `${left + scrollX}px`;
+  tip.style.top = `${(below ? box.bottom + 6 : box.top - 6 - height) + scrollY}px`;
+  tip.classList.toggle('up', !below);
+  tip.classList.add('on');
+}
+function closeTip() {
+  clearTimeout(tipState.timer);
+  if (!tipState.host) return;
+  tipState.host.querySelector('.tell-more')?.setAttribute('aria-expanded', 'false');
+  tipState.host = null;
+  tipState.pinned = false;
+  tip.classList.remove('on');
+}
+addEventListener('pointerover', (e) => {
+  if (e.pointerType !== 'mouse') return;
+  const host = tellOf(e.target);
+  if (!host || host === tipState.host || host === tipState.snoozed) return;
+  clearTimeout(tipState.timer);
+  tipState.timer = setTimeout(() => openTip(host, false), 140);
+});
+addEventListener('pointerout', (e) => {
+  if (e.pointerType !== 'mouse') return;
+  const host = tellOf(e.target);
+  if (!host || host.contains(e.relatedTarget)) return;
+  clearTimeout(tipState.timer);
+  if (tipState.snoozed === host) tipState.snoozed = null;
+  if (tipState.host === host && !tipState.pinned) closeTip();
+});
+addEventListener('click', (e) => {
+  const host = tellOf(e.target);
+  if (!host || e.target.closest('a, button:not(.tell-more)')) return;
+  if (tipState.host === host) {
+    closeTip();
+    tipState.snoozed = host; // closed by hand: hover doesn't bring it straight back
+  } else openTip(host, true);
+});
+addEventListener('pointerdown', (e) => {
+  if (tipState.host && !tipState.host.contains(e.target)) closeTip();
+});
+addEventListener('focusin', (e) => {
+  if (!e.target.matches?.('.tell-more:focus-visible')) return;
+  const host = tellOf(e.target);
+  if (host && host !== tipState.host) openTip(host, false);
+});
+addEventListener('focusout', (e) => {
+  if (tipState.host && !tipState.pinned && tellOf(e.target) === tipState.host) closeTip();
+});
+addEventListener('resize', closeTip);
 
 // The drawing on a device chip: a phone, a tablet, a computer or a terminal.
 function deviceGlyph(kind) {
@@ -613,40 +709,37 @@ function renderNearby() {
   $('filter').closest('.filter').classList.toggle('idle', all.length < 4 && !q);
   document.title = all.length ? `(${all.length}) Sharerare` : 'Sharerare';
 
-  // The empty state always says what to do next.
+  // The empty state is one line: what is going on, and what to do behind (i).
   const empty = $('nearby-empty');
   const peers = shownPeers();
   const live = peers.filter((p) => p.state === 'connected');
+  const linking = peers.filter((p) => p.state === 'connecting');
+  const names = (list) => (list.length === 1 ? peerName(list[0]) : `${list.length} devices`);
   empty.hidden = shown.length > 0;
   if (shown.length) return;
   let sig, build;
   if (q && scoped.length) {
     sig = `q:${q}`;
-    build = () => [el('strong', {}, `No matches for “${filter.trim()}”`)];
+    build = () => [tell('search', `No matches for “${filter.trim()}”`)];
   } else if (only) {
     const who = peerName(mesh.peers.get(only));
-    sig = `only:${who}:${all.length}`;
-    build = () => [
-      el('strong', {}, `Nothing from ${who} yet`),
-      all.length ? 'Other devices are sharing. ' : 'When it adds something, it appears here. ',
-      el('button', { class: 'link', type: 'button', onclick: () => showOnly(only) }, 'Show all devices'),
-      '.',
-    ];
+    sig = `only:${who}`;
+    build = () => [tell('inbox', [`Nothing from ${who} yet · `, el('button', { class: 'link', type: 'button', onclick: () => showOnly(only) }, 'Show all')])];
   } else if (live.length) {
-    const who = live.length === 1 ? peerName(live[0]) : `${live.length} devices`;
+    const who = names(live);
     sig = `live:${who}`;
-    build = () => [el('strong', {}, 'Nothing shared nearby yet'), `Linked to ${who}. When ${live.length === 1 ? 'it adds' : 'they add'} something, it appears here.`];
+    build = () => [tell('inbox', `Nothing from ${who} yet`, `Linked. When ${live.length === 1 ? 'it adds' : 'they add'} something, it appears here.`)];
+  } else if (linking.length) {
+    const who = names(linking);
+    sig = `linking:${who}`;
+    build = () => [tell('linking', `Linking to ${who}…`, 'Found on this network. Setting up a direct link.')];
   } else if (peers.length) {
-    sig = 'linking';
-    build = () => [el('strong', {}, 'Linking'), 'Found a device on this network. Setting up a direct link to it.'];
+    // Found, but no direct link. The line under the device chips says why.
+    sig = 'lost';
+    build = () => [tell('nolink', 'No link yet', `What ${peers.length === 1 ? 'the other device shares' : 'the other devices share'} appears here once a direct link is up.`)];
   } else {
     sig = 'alone';
-    build = () => [
-      el('strong', {}, 'No devices nearby yet'),
-      'Open Sharerare on another device on the same Wi‑Fi and it appears here by itself. Not showing up? ',
-      el('button', { class: 'link', type: 'button', onclick: () => openPair() }, 'Pair it with a code'),
-      '.',
-    ];
+    build = () => [tell('wifi', 'Open Sharerare on another device on this Wi‑Fi', 'It appears here by itself. Not showing up? Use “Pair a device” at the top.')];
   }
   setSignature(empty, sig, build);
 }
@@ -757,11 +850,16 @@ function renderStatus() {
   const hint = $('devices-hint');
   if (lost.length) {
     const who = lost.length === 1 ? peerName(lost[0]) : `${lost.length} devices`;
-    hint.textContent = `Can't reach ${who} directly. Check that both devices are on the same Wi‑Fi (guest networks often block this). Retrying.`;
+    setSignature(hint, `lost:${who}`, () => [tell('nolink',
+      [el('strong', {}, `Can't reach ${who}`), el('span', { class: 'dim' }, ' · Retrying')],
+      'Check that both devices are on the same Wi‑Fi. Guest networks often block direct links.')]);
   } else if (apart.length) {
     const one = apart.length === 1;
-    hint.textContent = `${one ? peerName(apart[0]) : `${apart.length} devices`} ${one ? 'reaches' : 'reach'} the internet a different way than this device (mobile data, a VPN or iCloud Private Relay), so ${one ? 'it only appears' : 'they only appear'} through a pairing code. The pairing is remembered.`;
-  } else hint.textContent = '';
+    const who = one ? peerName(apart[0]) : `${apart.length} devices`;
+    setSignature(hint, `apart:${who}`, () => [tell('globe',
+      `${who} ${one ? 'is' : 'are'} on another network`,
+      `${one ? 'It reaches' : 'They reach'} the internet a different way than this device (mobile data, a VPN or iCloud Private Relay), so ${one ? 'it only appears' : 'they only appear'} through a pairing code. The pairing is remembered.`)]);
+  } else setSignature(hint, '', () => []);
   renderNet();
 }
 
@@ -790,6 +888,8 @@ function render() {
       renderMine();
       renderStatus();
     });
+    // A tip never outlives the line it explains.
+    if (tipState.host && (!tipState.host.isConnected || !tipState.host.offsetParent)) closeTip();
   });
 }
 
@@ -1120,6 +1220,7 @@ renderLog();
 // ---------- keyboard ----------
 
 addEventListener('keydown', (e) => {
+  if (e.key === 'Escape' && tipState.host) { closeTip(); return; }
   const typing = e.target.closest?.('input, textarea');
   if (!viewerEl.hidden) {
     if (e.key === 'Escape' || (e.key === ' ' && !typing)) { e.preventDefault(); closeViewer(); }

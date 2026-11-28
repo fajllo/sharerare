@@ -13,7 +13,7 @@ These calls were made without a full interview, from "more refined, Linear-style
 - No command palette. Single-key shortcuts cover the few actions there are.
 - Asked for later (28 Nov 2026): "fancy" animation when devices appear and disappear, different per kind of device. Read as: the device strip is where the product is alive, so it may do more than a row does, but it stays gear, not a cartoon. Each motion is something that device really does (a lid opens, a phone is picked up, a prompt blinks), it plays once, and it is over in about half a second.
 
-- Asked for later (28 Nov 2026, after a phone screenshot): "UI is cluttered with text, maybe icons that explain what is going on, more text on hover". Read as: status and empty states were paragraphs, and four of them on one phone screen is a wall. Each is now one line (a "tell"), with the rest behind ⓘ. Not read as: fewer sections, or less text in the pairing panel, where the long lines are disclosures at the point of consent.
+- Asked for later (28 Nov 2026, after a phone screenshot): "UI is cluttered with text, maybe icons that explain what is going on, more text on hover". Read as: status and empty states were paragraphs, and four of them on one phone screen is a wall. Each is now one line (a "tell"), with the rest behind ⓘ. Not read as: fewer sections. Then asked for the pairing panel too: its lead, switch notes and footer went the same way. The one fact that stays in plain sight is what a switch gives away ("Paired devices see your public IP").
 
 ## 1. People & moment
 
@@ -100,6 +100,8 @@ Rules:
 - Rows that can be previewed have a labelled "Preview" button next to Download (on phones, a 34px framed eye button), and the thumbnail and name open the preview too. A bare eye icon was too small to notice.
 - The pairing panel has a close button. On phones it is a bottom sheet that never covers the top 96px (dimmed, tap to close) and scrolls inside.
 - The pairing panel says who is paired, right under "Visible on this network", with "Unpair all", because hiding does not undo a pairing and that surprised people.
+- The pairing panel is labels and controls: one lead line, the code, the join field, two switches, the network. What each one means is behind its ⓘ. Two things are never behind ⓘ: what a switch gives away ("Paired devices see your public IP", under the internet switch) and a problem ("This device is using two connections at once…", under the network line, only when it is true).
+- In a switch row the words flip the switch and only ⓘ opens the tip. A tap on a tip closes the tip and nothing else: it never reaches what is under it, and it never closes the panel.
 - Activity is the last group: 36px rows, time (mono), a direction arrow (green when it left this device), one sentence, size. Twelve shown, "Show all" for the rest.
 - ⓘ is a 20px button with a 38px touch target. The text of the line opens the tip too.
 - Keyboard: `O` choose files, `⌘V` paste, `I` pair, `/` filter, `↑` `↓` move between rows, `↵` run the row's action, `Space` preview, `←` `→` step through previews, `⌫` stop sharing, `Esc` close.

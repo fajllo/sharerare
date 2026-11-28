@@ -313,7 +313,7 @@ button.from:hover { color: var(--ink); }
 
 /* the tip: the rest of a tell. It floats, so it gets a shadow. */
 .tip {
-  position: absolute; z-index: 15; top: 0; left: 0; width: max-content; max-width: min(300px, calc(100vw - 24px)); padding: 9px 12px;
+  position: absolute; z-index: 25; top: 0; left: 0; width: max-content; max-width: min(300px, calc(100vw - 24px)); padding: 9px 12px;
   background: var(--raise-2); border: 1px solid var(--line-2); border-radius: 9px; color: var(--ink-2); font-size: 12.5px; line-height: 1.45;
   box-shadow: 0 0 0 1px rgba(0, 0, 0, .5), 0 12px 32px -8px rgba(0, 0, 0, .7);
   opacity: 0; visibility: hidden; pointer-events: none; transform: translateY(-4px) scale(.97); transform-origin: 16px 0;
@@ -364,6 +364,8 @@ button.from:hover { color: var(--ink); }
 @keyframes shake { 20% { transform: translateX(-5px); } 45% { transform: translateX(4px); } 70% { transform: translateX(-2px); } }
 .switch-row { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 12px 0; border-top: 1px solid var(--line); cursor: pointer; }
 .switch-row strong { display: block; font-weight: 510; font-size: 12.5px; color: var(--ink); }
+.switch-row .tell { cursor: inherit; }
+.switch-row .tell-text { color: var(--ink); }
 .switch-row small { display: block; font-size: 12px; color: var(--ink-3); }
 .switch { appearance: none; -webkit-appearance: none; flex: none; position: relative; width: 28px; height: 16px; margin: 0; border-radius: 999px; background: rgba(255, 255, 255, .14); cursor: pointer; transition: background-color var(--t-std); }
 .switch::after { content: ""; position: absolute; top: 2px; left: 2px; width: 12px; height: 12px; border-radius: 50%; background: var(--ink); transition: transform var(--t-large) var(--spring), width var(--t-micro); }
@@ -374,8 +376,9 @@ button.from:hover { color: var(--ink); }
 .pop-net { padding: 12px 0; border-top: 1px solid var(--line); font-size: 12.5px; color: var(--ink-2); }
 .pop-net b { font-family: var(--mono); font-weight: 500; letter-spacing: .08em; color: var(--ink); font-variant-numeric: tabular-nums; margin-left: 4px; }
 .pop-net small { font-size: 12px; color: var(--ink-3); }
-.pop-net > small { display: block; }
-.pop-foot { padding-top: 12px; border-top: 1px solid var(--line); color: var(--ink-4); font-size: 12px; }
+.pop-net > small { display: block; margin-top: 4px; }
+.pop-net:last-child { padding-bottom: 0; }
+.pop > .switch-row:last-child { padding-bottom: 0; }
 
 /* ---------- drop frame: a viewfinder closes on the window ---------- */
 .frame { position: fixed; inset: 0; z-index: 30; display: grid; place-items: center; pointer-events: none; opacity: 0; background: rgba(8, 9, 10, .86); transition: opacity 140ms var(--ease-in); }

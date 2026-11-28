@@ -147,6 +147,34 @@ test('a reconnecting tab replaces its old socket without a false "leave"', async
   watcher.close();
 });
 
+test('only the tab that holds the key can reconnect under its peer id', async () => {
+  const watcher = client(id(61), 'ABCDEG');
+  await watcher.open;
+  const key = 'k'.repeat(24);
+  const mine = client(`${id(62)}&key=${key}`, 'ABCDEG');
+  await mine.open;
+  await watcher.next((m) => m.t === 'join' && m.peer === id(62));
+
+  // Everyone in the room is told this peer id. Knowing it is not enough.
+  assert.equal(await upgrade(`/ws?peer=${id(62)}&room=ABCDEG`), 409, 'no key');
+  assert.equal(await upgrade(`/ws?peer=${id(62)}&key=${'x'.repeat(24)}&room=ABCDEG`), 409, 'another key');
+  assert.equal(await upgrade(`/ws?peer=${id(62)}&key=nope&room=ABCDEG`), 400, 'not a key');
+  await sleep(300);
+  assert.equal(mine.ws.readyState, 1, 'the real tab was not kicked');
+  assert.equal(watcher.inbox.some((m) => m.t === 'leave'), false);
+
+  // The tab itself reconnects as before, without a false "leave".
+  const again = client(`${id(62)}&key=${key}`, 'ABCDEG');
+  await again.open;
+  await again.next((m) => m.t === 'peers');
+  await sleep(300);
+  assert.ok(mine.ws.readyState >= 2, 'its old socket was replaced (closing or closed)');
+  assert.equal(watcher.inbox.some((m) => m.t === 'leave'), false);
+  again.close();
+  assert.equal((await watcher.next((m) => m.t === 'leave')).peer, id(62));
+  watcher.close();
+});
+
 test('keep-alive ping is answered', async () => {
   const a = client(id(41), 'ABCDEG');
   await a.open;

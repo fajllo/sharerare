@@ -126,3 +126,32 @@ test('a browser, a preview or a public address gets no offer', async () => {
   assert.equal(await new FastPath(browser.mesh).offer(browser.peer, {}), null);
   fast.close();
 });
+
+test('a port that swallows the connection costs one wait, not one per file; an empty file never tries', { skip: lan ? false : 'no local-network address on this machine' }, async (t) => {
+  // Accepts and never answers, like a firewall that drops instead of refusing.
+  const held = new Set();
+  const hole = net.createServer((socket) => { held.add(socket); socket.on('error', () => {}); });
+  await new Promise((resolve) => hole.listen(0, lan, resolve));
+  t.after(() => { for (const s of held) s.destroy(); hole.close(); });
+
+  const { mesh, peer } = fakes(lan);
+  const fast = new FastPath(mesh, { connectTimeout: 300 });
+  t.after(() => fast.close());
+  const offer = { port: hole.address().port, key: 'ab'.repeat(32), id: 'cd'.repeat(16) };
+  const upload = { channel: { readyState: 'open', addEventListener() {} }, sent: 0 };
+  const file = new Blob(['x'.repeat(1000)]);
+
+  let started = Date.now();
+  assert.equal(await fast.serve(peer, upload, file, offer), false, 'falls back to the data channel');
+  assert.ok(Date.now() - started >= 250, 'after waiting for the socket');
+  assert.equal(held.size, 1);
+
+  started = Date.now();
+  assert.equal(await fast.serve(peer, upload, file, offer), false);
+  assert.ok(Date.now() - started < 150, 'the next file does not wait again');
+  assert.equal(held.size, 1, 'and does not try the port again');
+
+  const other = fakes(lan); // a device that has not failed
+  assert.equal(await fast.serve(other.peer, upload, new Blob([]), offer), false);
+  assert.equal(held.size, 1, 'nothing is dialled for an empty file');
+});

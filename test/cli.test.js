@@ -339,3 +339,69 @@ test('CLI and a real browser share files both ways', { skip: CHROME ? false : 'C
   assert.doesNotMatch(sender.stderr, /Browser got .*over TLS/);
   assert.deepEqual(errors, []);
 });
+
+test('names, file names and notes from another device cannot drive the terminal', async (t) => {
+  const { RTCPeerConnection } = await import('node-datachannel/polyfill');
+  globalThis.RTCPeerConnection ??= RTCPeerConnection;
+  const { Mesh } = await import('../public/js/mesh.js');
+  // A device that speaks the protocol but sends what it likes.
+  const ESC = '\x1b';
+  const now = Date.now();
+  const mallory = new Mesh({
+    origin: dev.base,
+    getHello: () => ({ name: `Mallory${ESC}]0;PWNED\x07${ESC}[2K\rFAKE`, device: `cli${ESC}[31m` }),
+    getShelf: () => [
+      { id: 'evilfile0001', name: `in${ESC}[2Jvoice.txt`, dir: `do${ESC}[1Acs`, size: 4, type: 'text/plain', kind: 'file', addedAt: now },
+      { id: 'evilnote0001', name: 'note.txt', size: 5, type: 'text/plain', kind: 'text', text: `first${ESC}]52;c;ZXZpbA==\x07\rline\n\tsecond`, addedAt: now - 1 },
+    ],
+    getBlob: () => new Blob(['data']),
+  });
+  mallory.setRooms(['']);
+  t.after(() => {
+    clearInterval(mallory.beat);
+    for (const signal of mallory.signals.values()) signal.close();
+    for (const peer of mallory.peers.values()) mallory.closePc(peer);
+  });
+
+  const control = /[\x00-\x09\x0b-\x1f\x7f\x9b]/; // anything but a line break
+  const listed = await cli(['ls', '--name', 'Victim']);
+  assert.equal(listed.code, 0, listed.stderr);
+  assert.match(listed.stdout, /Mallory\]0;PWNED\[2KFAKE/, 'the name is shown, as plain characters');
+  assert.match(listed.stdout, /do\[1Acs\/in\[2Jvoice\.txt/);
+  assert.doesNotMatch(listed.stdout + listed.stderr, control);
+
+  const note = await cli(['cat', 'evilnote0001', '--name', 'Victim']);
+  assert.equal(note.code, 0, note.stderr);
+  assert.equal(note.stdout, 'first]52;c;ZXZpbA==line\n\tsecond\n', 'a note keeps its lines and tabs only');
+
+  const out = mkdtempSync(path.join(tmp, 'evil-'));
+  const got = await cli(['get', 'evilfile0001', '-o', out, '--name', 'Victim']);
+  assert.equal(got.code, 0, got.stderr);
+  assert.doesNotMatch(got.stdout + got.stderr.replace(/\t/g, ''), control);
+  assert.equal(readFileSync(path.join(out, 'do[1Acs', 'in[2Jvoice.txt'), 'utf8'), 'data');
+});
+
+test('Ctrl+C in the middle of a download leaves no half file, and says so', async () => {
+  const big = path.join(tmp, 'slow.bin');
+  writeFileSync(big, randomBytes(160 * 1024 * 1024));
+  const sender = cli(['send', big, '--name', 'Source'], { wait: false });
+  await sender.until(/Sharing slow\.bin/);
+  const out = mkdtempSync(path.join(tmp, 'quit-'));
+  // WebRTC only: slow enough that the file is still arriving when Ctrl+C lands.
+  const getter = cli(['get', 'slow.bin', '-o', out, '--name', 'Quitter', '--webrtc-only'], { wait: false });
+  const part = path.join(out, 'slow.bin.part');
+  for (let i = 0; i < 600 && !existsSync(part); i++) await sleep(25);
+  assert.ok(existsSync(part), 'the download started');
+  await sleep(200);
+  getter.child.kill('SIGINT');
+  await getter.exited;
+  assert.equal(getter.code, 130, getter.stderr);
+  assert.deepEqual(readdirSync(out), [], 'no .part and no half file');
+  assert.match(getter.stderr, /Stopped\. slow\.bin was not saved\./);
+  assert.doesNotMatch(getter.stderr, /disconnected|✓/);
+  // The sender names who stopped, even though that device is gone by now.
+  await sender.until(/✗ Quitter stopped downloading slow\.bin/);
+  assert.doesNotMatch(sender.stderr, /New device stopped/);
+  await sender.stop();
+  rmSync(big);
+});

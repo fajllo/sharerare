@@ -1,0 +1,58 @@
+// The rules in public/js/mesh.js that decide where a link may go and what a
+// name from another device may contain. Pure functions, no network.
+
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { candidateAddress, candidateAllowed, cleanLabel, cleanText, isLocalAddress, routeOfPair } from '../public/js/mesh.js';
+
+const line = (address, typ = 'host') => `candidate:1 1 UDP 2122260223 ${address} 50000 typ ${typ}`;
+
+test('a local address is a private IP or an mDNS name, and nothing else', () => {
+  for (const a of ['192.168.1.7', '10.0.0.5', '172.20.1.1', '169.254.3.4', '127.0.0.1', 'fd12::1', 'fe80::1%en0', '::1', '3f2c9a0e-7b1d-4c55-9d2e-1a2b3c4d5e6f.local']) {
+    assert.equal(isLocalAddress(a), true, a);
+  }
+  // Public addresses, carrier NAT, and host names that are not mDNS.
+  for (const a of ['203.0.113.9', '83.12.4.201', '100.64.0.1', '172.32.0.1', '2a02:a31a::1', 'evil.example', 'evil.example.local.', 'a.b.local', 'localhost', '', null, undefined]) {
+    assert.equal(isLocalAddress(a), false, String(a));
+  }
+});
+
+test('an address another device offers is only dialled if it is local, unless internet links are allowed with it', () => {
+  assert.equal(candidateAddress(line('192.168.1.7')), '192.168.1.7');
+  assert.equal(candidateAddress(`a=${line('192.168.1.7')}`), '192.168.1.7');
+  assert.equal(candidateAllowed(line('192.168.1.7')), true);
+  assert.equal(candidateAllowed(line('3f2c9a0e-7b1d-4c55-9d2e-1a2b3c4d5e6f.local')), true);
+  for (const bad of [line('203.0.113.9'), line('2a02:a31a::1'), line('203.0.113.9', 'srflx'), line('evil.example'), '', 'candidate:', null, undefined, 42]) {
+    assert.equal(candidateAllowed(bad), false, String(bad));
+  }
+  assert.equal(candidateAllowed(line('203.0.113.9', 'srflx'), { internet: true }), true, 'paired, and allowed on this device');
+  assert.equal(candidateAllowed('', { internet: true }), false, 'still has to be a candidate');
+});
+
+test('the route a link took: lan, or internet when an end is public', () => {
+  const host = (address) => ({ candidateType: 'host', address });
+  assert.equal(routeOfPair(host('192.168.1.7'), host('192.168.1.9')), 'lan');
+  assert.equal(routeOfPair(host(undefined), host('a1b2c3d4.local')), 'lan', 'ends the browser hides behind mDNS');
+  assert.equal(routeOfPair(host('192.168.1.7'), { candidateType: 'prflx', address: '203.0.113.9' }), 'internet');
+  assert.equal(routeOfPair({ candidateType: 'srflx', address: '192.168.1.7' }, host('192.168.1.9')), 'internet');
+  assert.equal(routeOfPair(host('192.168.1.7'), { candidateType: 'relay', ip: '10.0.0.1' }), 'internet');
+  assert.equal(routeOfPair(host('192.168.1.7'), { candidateType: 'host', ip: '83.12.4.201' }), 'internet', 'older browsers say ip');
+  // Home routers hand out public IPv6 addresses: the same /64 is the same network.
+  assert.equal(routeOfPair(host('2a02:a31a:e13d:4c00:1c2d:3e4f:5a6b:7c8d'), host('2a02:a31a:e13d:4c00::25')), 'lan');
+  assert.equal(routeOfPair(host('2a02:a31a:e13d:4c00::1'), host('2a02:a31a:e13d:4c01::1')), 'internet', 'the next /64 is somewhere else');
+  assert.equal(routeOfPair(host('2a02:a31a:e13d:4c00::1'), host('83.12.4.201')), 'internet');
+  assert.equal(routeOfPair(undefined, undefined), 'lan');
+});
+
+test('names from other devices cannot drive a terminal or reorder text', () => {
+  assert.equal(cleanLabel('Office iMac', 40), 'Office iMac');
+  assert.equal(cleanLabel('Zażółć · Chrome', 40), 'Zażółć · Chrome');
+  assert.equal(cleanLabel('evil\x1b]0;PWNED\x07\x1b[2K\rFAKE', 40), 'evil]0;PWNED[2KFAKE');
+  assert.equal(cleanLabel('a\u009b31mb‮gnp.exe⁦', 40), 'a31mbgnp.exe');
+  assert.equal(cleanLabel('  x\n\ty  ', 40), 'xy');
+  assert.equal(cleanLabel('x'.repeat(60), 40).length, 40);
+  for (const v of [null, undefined, 7, {}, ['a']]) assert.equal(cleanLabel(v, 40), '');
+  // A note keeps its lines and tabs, and loses the rest.
+  assert.equal(cleanText('one\n\ttwo\r\nthree\x1b[2J\x07', 100), 'one\n\ttwo\nthree[2J');
+  assert.equal(cleanText(null, 100), '');
+});

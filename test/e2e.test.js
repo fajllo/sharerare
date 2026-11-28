@@ -602,6 +602,76 @@ test('device chips say what kind of device it is, and a device that leaves power
   assert.deepEqual([...a.errors], []);
 });
 
+test('a device that offers a public address is not dialled, and a link that left the network says nothing', { skip }, async (t) => {
+  const { RTCPeerConnection } = await import('node-datachannel/polyfill');
+  globalThis.RTCPeerConnection ??= RTCPeerConnection;
+  const { Mesh } = await import('../public/js/mesh.js');
+  const noCandidates = (sdp) => sdp.split(/\r?\n/).filter((l) => !l.startsWith('a=candidate:')).join('\r\n');
+  // Someone in the same room who is not on this network: offers one public
+  // address (TEST-NET-3 stands in for their host) and never dials ours.
+  class Outsider extends Mesh {
+    signalTo(peer, data) {
+      if (data?.sdp?.sdp) data = { ...data, sdp: { ...data.sdp, sdp: noCandidates(data.sdp.sdp) } };
+      if (data?.candidate) {
+        const parts = data.candidate.candidate.split(' ');
+        if (parts[2].toLowerCase() !== 'udp' || this.offered?.has(peer.id)) return;
+        (this.offered ??= new Set()).add(peer.id);
+        parts[4] = '203.0.113.9';
+        data = { ...data, candidate: { ...data.candidate, candidate: parts.slice(0, 8).join(' ') } };
+      }
+      return super.signalTo(peer, data);
+    }
+    async onRtcSignal(peer, data) {
+      if (data?.candidate) return;
+      if (data?.sdp?.sdp) data = { ...data, sdp: { ...data.sdp, sdp: noCandidates(data.sdp.sdp) } };
+      return super.onRtcSignal(peer, data);
+    }
+  }
+
+  const a = await device('Laptop');
+  await drop(a, [{ name: 'private.txt', text: 'not for strangers' }]);
+  const outsider = new Outsider({ origin: dev.base, getHello: () => ({ name: 'Outsider' }), getShelf: () => [], getBlob: () => null });
+  outsider.setRooms(['']);
+  t.after(async () => {
+    clearInterval(outsider.beat);
+    for (const signal of outsider.signals.values()) signal.close();
+    for (const peer of outsider.peers.values()) outsider.closePc(peer);
+    await a.close();
+  });
+
+  // The page has the outsider's description and has been sent its address...
+  await a.page.waitForFunction((id) => window.sharerare.mesh.peers.get(id)?.pc?.remoteDescription, { timeout: 10_000 }, outsider.id);
+  for (let i = 0; i < 100 && !outsider.offered?.size; i++) await sleep(50);
+  assert.equal(outsider.offered?.size, 1, 'the public address was offered');
+  await sleep(1200);
+  // ...and never took it: internet links are off, and this device isn't paired.
+  const dialled = await a.page.evaluate(async (id) => {
+    const stats = await window.sharerare.mesh.peers.get(id).pc.getStats();
+    const out = [];
+    stats.forEach((s) => { if (s.type === 'remote-candidate') out.push(s.address ?? s.ip ?? '?'); });
+    return out;
+  }, outsider.id);
+  assert.deepEqual(dialled, [], 'nothing outside the local network is dialled');
+  assert.notEqual(await a.page.evaluate((id) => window.sharerare.mesh.peers.get(id)?.state, outsider.id), 'connected');
+
+  // Second line of defence: a link that did come up, but over a route that
+  // left the network, is dropped before a name or a file list is sent.
+  await a.page.evaluate(() => { window.sharerare.mesh.routeOf = async () => 'internet'; });
+  const b = await device('Phone');
+  t.after(() => b.close());
+  await b.page.waitForFunction(() => window.sharerare.mesh.peers.size >= 1);
+  await sleep(2500);
+  assert.deepEqual(await linkedNames(a), []);
+  const heard = await b.page.evaluate(() => [...window.sharerare.mesh.peers.values()].map((p) => [p.hello?.name ?? null, p.shelf.length]));
+  assert.ok(heard.every(([name, files]) => name !== 'Laptop' && files === 0), `the phone learned nothing: ${JSON.stringify(heard)}`);
+  assert.deepEqual(await rowNames(b, 'nearby'), []);
+
+  // The same two on a local route link as always.
+  await a.page.evaluate(() => { delete window.sharerare.mesh.routeOf; });
+  await Promise.all([waitLinked(a, ['Phone'], 30_000), b.page.waitForFunction(() => document.querySelector('#nearby .row .name')?.textContent === 'private.txt', { timeout: 30_000 })]);
+  assert.deepEqual([...a.errors, ...b.errors], []);
+});
+
 test('a hidden device is reachable only through its pairing code', { skip }, async (t) => {
   const a = await device('Laptop');
   const b = await device('Phone');

@@ -49,22 +49,75 @@ export const randomId = (length = 24) => randomFrom(ID_ALPHABET, length);
 export const randomCode = () => randomFrom(CODE_ALPHABET, 6);
 export const isCode = (s) => /^[A-HJ-NP-Z2-9]{6}$/.test(s);
 
-// Private, link-local, unique-local, loopback and mDNS addresses.
-function isLocalAddress(address) {
-  const a = String(address || '').toLowerCase().split('%')[0];
-  if (!a || a.endsWith('.local')) return true; // browsers hide local addresses behind mDNS names
-  if (/^\d+\.\d+\.\d+\.\d+$/.test(a)) {
+const bare = (address) => String(address || '').toLowerCase().split('%')[0];
+const isIPv4 = (a) => /^\d+\.\d+\.\d+\.\d+$/.test(a);
+const isIPv6 = (a) => a.includes(':') && /^[0-9a-f:.]+$/.test(a);
+
+// An address a device on the local network can have: a private, link-local,
+// unique-local or loopback IP address, or an mDNS name (browsers hide their
+// local addresses behind those). Strict on purpose: a public address is not
+// local, and neither is any other host name.
+export function isLocalAddress(address) {
+  const a = bare(address);
+  if (/^[a-z0-9-]+\.local$/.test(a)) return true;
+  if (isIPv4(a)) {
     const [x, y] = a.split('.').map(Number);
     return x === 10 || x === 127 || (x === 192 && y === 168) || (x === 172 && y >= 16 && y <= 31) || (x === 169 && y === 254);
   }
-  if (a.includes(':')) {
+  if (isIPv6(a)) {
     const first = parseInt(a.split(':')[0] || '0', 16);
     return a === '::1' || (first & 0xfe00) === 0xfc00 || (first & 0xffc0) === 0xfe80;
   }
-  return true;
+  return false;
+}
+
+// The address in an ICE candidate line ("candidate:1 1 UDP 2122 192.168.1.7 5000 typ host").
+export function candidateAddress(line) {
+  const parts = String(line || '').replace(/^a=/, '').trim().split(/\s+/);
+  return parts[0]?.startsWith('candidate:') && parts.length >= 8 ? parts[4] : null;
+}
+
+// May a link use the address in this candidate? A local one always. Any
+// other only with `internet`: a paired device, and "Allow links over the
+// internet" on. A browser only ever offers local addresses of its own, but
+// it would happily dial whatever address the other side sends, so what
+// arrives is checked too. Without this, anyone in the same pairing room (a
+// stranger behind the same public address, or someone who guessed a code)
+// could link from anywhere by offering a public address.
+export function candidateAllowed(line, { internet = false } = {}) {
+  const address = candidateAddress(line);
+  return address !== null && (internet || isLocalAddress(address));
+}
+
+const hextets = (a) => {
+  const [head, tail] = a.split('::');
+  const h = head ? head.split(':') : [];
+  const t = tail ? tail.split(':') : [];
+  return [...h, ...(tail === undefined ? [] : new Array(Math.max(0, 8 - h.length - t.length)).fill('0')), ...t].map((g) => parseInt(g, 16) || 0);
+};
+
+// Which way a link goes, from the two candidates of the route it uses:
+// 'internet' when either end is an address learned from a STUN server or a
+// relay, or a public address. Two public IPv6 addresses in the same /64 are
+// neighbours on one network (most home routers hand those out), so that is
+// still 'lan'. An end the browser doesn't name (mDNS) counts as local.
+export function routeOfPair(local, remote) {
+  const ends = [local, remote].filter(Boolean);
+  if (ends.some((c) => c.candidateType === 'srflx' || c.candidateType === 'relay')) return 'internet';
+  const [l, r] = [local, remote].map((c) => bare(c?.address ?? c?.ip));
+  const isPublic = (a) => (isIPv4(a) || isIPv6(a)) && !isLocalAddress(a);
+  if (!isPublic(l) && !isPublic(r)) return 'lan';
+  const neighbours = isIPv6(l) && isIPv6(r) && !isIPv4(l) && !isIPv4(r) && hextets(l).slice(0, 4).join(':') === hextets(r).slice(0, 4).join(':');
+  return neighbours ? 'lan' : 'internet';
 }
 
 const str = (v, max) => (typeof v === 'string' ? v.slice(0, max) : '');
+// Names from other devices end up in a terminal as well as on a page: no
+// control characters (a terminal obeys them) and none that reorder text.
+const UNSAFE = /[\u0000-\u001f\u007f-\u009f\u2028\u2029\u202a-\u202e\u2066-\u2069]/g;
+export const cleanLabel = (v, max) => (typeof v === 'string' ? v.replace(UNSAFE, '').trim().slice(0, max) : '');
+// A note keeps its tabs and line breaks, and nothing else a terminal would act on.
+export const cleanText = (v, max) => (typeof v === 'string' ? v.replace(/[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/g, '').slice(0, max) : '');
 const num = (v) => (Number.isFinite(v) && v >= 0 ? v : 0);
 
 // A file's folder inside a shared folder ("Holiday/day 2"). Untrusted: only
@@ -92,12 +145,12 @@ function cleanShelf(items) {
     const thumb = str(raw.thumb, 40_000);
     out.push({
       id,
-      name: str(raw.name, 255) || 'file',
+      name: cleanLabel(raw.name, 255) || 'file',
       dir: raw.kind === 'text' ? undefined : cleanDir(raw.dir) || undefined,
       size: num(raw.size),
       type: /^[\w.+-]+\/[\w.+-]+$/.test(raw.type) ? raw.type.slice(0, 100) : 'application/octet-stream',
       kind: raw.kind === 'text' ? 'text' : 'file',
-      text: raw.kind === 'text' ? str(raw.text, MAX_TEXT) : undefined,
+      text: raw.kind === 'text' ? cleanText(raw.text, MAX_TEXT) : undefined,
       thumb: /^data:image\/(webp|png|jpeg);base64,[A-Za-z0-9+/=]+$/.test(thumb) ? thumb : undefined,
       addedAt: num(raw.addedAt),
     });
@@ -113,10 +166,11 @@ function cleanNet(raw) {
 
 // One WebSocket to one signaling room, with automatic reconnect.
 class Signal {
-  constructor(origin, room, peerId, { onMessage, onState }) {
+  constructor(origin, room, peerId, { key, onMessage, onState }) {
     this.origin = origin;
     this.room = room;
     this.peerId = peerId;
+    this.key = key;
     this.onMessage = onMessage;
     this.onState = onState;
     this.open = false;
@@ -135,7 +189,8 @@ class Signal {
     if (this.closed) return;
     const { protocol, host } = new URL(this.origin);
     const scheme = protocol === 'https:' ? 'wss' : 'ws';
-    const query = `peer=${this.peerId}${this.room ? `&room=${this.room}` : ''}`;
+    // The key proves a reconnect is ours: nobody else can take over this peer id.
+    const query = `peer=${this.peerId}${this.key ? `&key=${this.key}` : ''}${this.room ? `&room=${this.room}` : ''}`;
     const ws = (this.ws = new WebSocket(`${scheme}://${host}/ws?${query}`));
     ws.onopen = () => {
       this.open = true;
@@ -183,6 +238,7 @@ export class Mesh extends EventTarget {
     super();
     this.origin = origin;
     this.id = randomId();
+    this.key = randomId(); // known to us and the signaling server only
     this.getHello = getHello;
     this.getShelf = getShelf;
     this.getBlob = getBlob;
@@ -222,6 +278,7 @@ export class Mesh extends EventTarget {
     for (const room of wanted) {
       if (this.signals.has(room)) continue;
       this.signals.set(room, new Signal(this.origin, room, this.id, {
+        key: this.key,
         onMessage: (signal, msg) => this.onSignalMessage(signal, msg),
         onState: () => this.emit('signal'),
       }));
@@ -350,24 +407,24 @@ export class Mesh extends EventTarget {
     }
   }
 
-  // Which way the bytes go: 'lan' or 'internet'. Shown on the device chip.
-  async detectRoute(peer) {
-    const pc = peer.pc;
-    let route = null;
+  // May this device link over the internet with that one? Only when it was
+  // paired by code and "Allow links over the internet" is on here.
+  internetOk(peer) {
+    return this.wan && this.paired(peer);
+  }
+
+  // Which way the bytes go: 'lan' or 'internet' (null if the browser won't
+  // say). Shown on the device chip, and checked before a link is used.
+  async routeOf(pc) {
     try {
       const stats = await pc.getStats();
       let pair = null;
       stats.forEach((s) => { if (s.type === 'transport' && s.selectedCandidatePairId) pair = stats.get(s.selectedCandidatePairId); });
       if (!pair) stats.forEach((s) => { if (s.type === 'candidate-pair' && s.nominated && s.state === 'succeeded') pair = s; });
-      if (pair) {
-        const ends = [stats.get(pair.localCandidateId), stats.get(pair.remoteCandidateId)].filter(Boolean);
-        const wan = ends.some((c) => c.candidateType === 'srflx' || c.candidateType === 'relay' || !isLocalAddress(c.address ?? c.ip));
-        route = wan ? 'internet' : 'lan';
-      }
-    } catch {}
-    if (peer.pc !== pc) return;
-    peer.route = route;
-    this.emit('peers');
+      return pair ? routeOfPair(stats.get(pair.localCandidateId), stats.get(pair.remoteCandidateId)) : null;
+    } catch {
+      return null;
+    }
   }
 
   newPc(peer, sid) {
@@ -433,6 +490,13 @@ export class Mesh extends EventTarget {
   }
 
   async onRtcSignal(peer, data) {
+    // Addresses the other side offers are untrusted: keep the local ones.
+    const filter = { internet: this.internetOk(peer) };
+    if (data.candidate && !candidateAllowed(data.candidate.candidate, filter)) return;
+    if (typeof data.sdp?.sdp === 'string') {
+      const sdp = data.sdp.sdp.split(/\r?\n/).filter((line) => !line.startsWith('a=candidate:') || candidateAllowed(line, filter)).join('\r\n');
+      data = { ...data, sdp: { ...data.sdp, sdp } };
+    }
     if (data.poke) {
       // The other side lost the link and asks us (the initiator) to redial.
       if (peer.initiator && peer.pc?.connectionState !== 'connected' && peer.state !== 'connecting') this.connect(peer);
@@ -474,17 +538,24 @@ export class Mesh extends EventTarget {
   setupCtrl(peer, channel) {
     const pc = peer.pc;
     peer.ctrl = channel;
-    channel.onopen = () => {
+    channel.onopen = async () => {
       if (peer.pc !== pc) return;
+      // Before a word is said: a link that left the local network is dropped
+      // unless that is allowed with this device. Offered addresses are
+      // filtered already (onRtcSignal); this also covers a route the browser
+      // found by itself, from where the other side's packets came.
+      const route = await this.routeOf(pc);
+      if (peer.pc !== pc || channel.readyState !== 'open') return;
+      if (route === 'internet' && !this.internetOk(peer)) return this.linkLost(peer);
       clearTimeout(peer.connectTimer);
       peer.retry = 0;
       peer.linked = true; // has had a working direct link at least once
       peer.heard = Date.now();
       peer.beatSent = Date.now();
+      peer.route = route;
       this.send(peer, this.helloMessage());
       this.send(peer, { t: 'shelf', items: this.getShelf() });
       this.setState(peer, 'connected');
-      this.detectRoute(peer);
     };
     channel.onmessage = (e) => {
       if (peer.pc !== pc || typeof e.data !== 'string') return;
@@ -494,8 +565,8 @@ export class Mesh extends EventTarget {
       if (msg.t === 'hb') return;
       if (msg.t === 'hello') {
         peer.hello = {
-          name: str(msg.name, 40) || 'Unnamed device',
-          device: str(msg.device, 20),
+          name: cleanLabel(msg.name, 40) || 'Unnamed device',
+          device: cleanLabel(msg.device, 20),
           net: /^[A-Z2-9]{4}$/.test(msg.net) ? msg.net : null,
           tcp: msg.tcp === 1, // can take files over a direct TLS socket (cli/fast.js)
         };

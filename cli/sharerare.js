@@ -19,7 +19,7 @@ import { filterSdp, fmtSize, freePath, isAllowedCandidate, looksBinary, safeName
 import { buildRows, initialState, press, render, selectedEntries, withRows } from './picker.js';
 
 globalThis.RTCPeerConnection = RTCPeerConnection;
-const { Mesh, cleanDir, isCode, randomCode, randomId } = await import('../public/js/mesh.js');
+const { Mesh, cleanDir, cleanLabel, isCode, randomCode, randomId } = await import('../public/js/mesh.js');
 const { buildZip, cleanSegment, crc32: crc32js, uniquePath } = await import('../public/js/zip.js');
 // Node's own CRC-32 (22.2+) is ~10x faster than the portable one, which would
 // otherwise cap the fast path at ~330 MB/s. Same result either way.
@@ -159,7 +159,7 @@ const waitMs = Math.max(2, Number(opt.wait) || 15) * 1000;
 const fastPort = opt.port === undefined ? 0 : Number(opt.port);
 if (!Number.isInteger(fastPort) || fastPort < 0 || fastPort > 65535) fail('--port must be a number from 1 to 65535.', 2);
 if (opt.port !== undefined && opt['webrtc-only']) fail('--port and --webrtc-only don\'t go together.', 2);
-const myName = (opt.name || defaultName()).slice(0, 40);
+const myName = cleanLabel(opt.name || defaultName(), 40) || 'Terminal';
 
 // The name people know this computer by, plus "Terminal" so it can be told
 // apart from a browser tab on the same machine. The host name alone can be an
@@ -438,6 +438,7 @@ async function get() {
     let sink;
     try { sink = fileSink(target); } catch (e) { failed++; err(`✗ can't write ${target}: ${e.code || e.message}`); continue; }
     const result = await receive(peer, item, sink);
+    if (interrupted) return;
     if (result.ok) err(`✓ ${shortPath(target)}  ${fmtSize(result.size)}  from ${peerName(peer)}`);
     else { failed++; err(`✗ ${safeName(item.name)}: ${result.error}`); }
   }
@@ -464,6 +465,7 @@ async function getZip(wanted, dir) {
       const file = path.join(temp, String(i));
       const sink = fileSink(file);
       const result = await receive(peer, item, sink);
+      if (interrupted) return;
       if (!result.ok) { failed++; err(`✗ ${safeName(item.name)}: ${result.error}`); continue; }
       entries.push({
         path: uniquePath(`${devices.size > 1 ? `${cleanSegment(peerName(peer))}/` : ''}${item.dir ? `${cleanDir(item.dir).split('/').map(cleanSegment).join('/')}/` : ''}${cleanSegment(item.name)}`, used),
@@ -508,12 +510,16 @@ async function cat() {
         checked = true;
         if (looksBinary(bytes)) { binary = true; throw new Error('binary'); }
       }
-      if (!process.stdout.write(bytes)) pending = new Promise((resolve) => process.stdout.once('drain', resolve));
+      // On a terminal, a file from another device may not drive it: escape
+      // and other control bytes are left out. Piped or redirected, every byte goes through.
+      const shown = process.stdout.isTTY ? bytes.filter((b) => b >= 0x20 ? b !== 0x7f : b === 0x09 || b === 0x0a) : bytes;
+      if (!process.stdout.write(shown)) pending = new Promise((resolve) => process.stdout.once('drain', resolve));
     },
     close: () => {},
     abort: () => {},
   };
   const result = await receive(peer, item, sink);
+  if (interrupted) return;
   if (binary) {
     err(`${safeName(item.name)} isn't text. Save it with: sharerare get "${item.name}" (or redirect: sharerare cat "${item.name}" > file)`);
     return stop(1);
@@ -573,7 +579,8 @@ async function share() {
     if (!u) return;
     const meta = shelf.get(u.itemId)?.meta;
     const name = meta ? (meta.dir ? `${meta.dir}/${meta.name}` : meta.name) : 'file';
-    const who = peerName(mesh.peers.get(u.peerId));
+    // A device that has just left is no longer in the list: use the name it had.
+    const who = mesh.peers.has(u.peerId) ? peerName(mesh.peers.get(u.peerId)) : names.get(u.peerId) || 'A device';
     if (!seen.has(u)) { seen.set(u, 'started'); logLink(`→ ${who} is ${u.preview ? 'previewing' : 'downloading'} ${name}`); }
     if (!mesh.uploads.has(u) && seen.get(u) !== 'ended') {
       seen.set(u, 'ended');
@@ -672,7 +679,18 @@ async function note() {
   await share();
 }
 
-process.on('SIGINT', () => { if (tty) process.stderr.write('\n'); stop(0); });
+// Ctrl+C. In the middle of a download: stop it here and now, which closes
+// the file and removes its .part, rather than hoping the other device hangs
+// up before this process is gone. That is an interrupted command (130).
+let interrupted = false;
+process.on('SIGINT', () => {
+  if (tty) process.stderr.write('\n');
+  interrupted = true;
+  const busy = [...mesh.downloads.values()].filter((d) => d.state === 'starting' || d.state === 'active');
+  for (const d of busy) mesh.cancelDownload(d.key);
+  if (busy.length) err(`Stopped. ${busy.length === 1 ? `${safeName(busy[0].name)} was` : `${busy.length} files were`} not saved.`);
+  stop(busy.length ? 130 : 0);
+});
 process.on('SIGTERM', () => stop(0));
 process.stdout.on('error', (e) => { if (e.code === 'EPIPE') stop(0); }); // "sharerare cat x | head"
 

@@ -166,7 +166,7 @@ button.chip:active { transform: scale(.97); }
   width: 14ch; min-width: 6ch; padding: 0; border: 0; outline: 0; background: none;
   font-weight: 510; color: var(--ink);
 }
-.devices-hint { margin: 10px 0 0; min-height: 19px; color: var(--ink-3); font-size: 12.5px; }
+.devices-hint { margin: 10px 0 0; min-height: 20px; color: var(--ink-3); font-size: 12.5px; }
 .devices-hint:empty { display: none; }
 .devices-hint .link { color: var(--ink-2); }
 /* one sweep along the divider when a link comes up */
@@ -285,8 +285,45 @@ button.from:hover { color: var(--ink); }
 .meta .saved { display: inline-flex; align-items: center; gap: 5px; color: var(--led); font-family: var(--font); }
 .saved svg { width: 13px; height: 13px; stroke-width: 2; }
 
-.empty { margin: 4px 0 0; padding: 18px 26% 4px 2px; border-top: 1px solid var(--line); color: var(--ink-3); font-size: 13px; }
-.empty strong { display: block; color: var(--ink-2); font-weight: 510; margin-bottom: 2px; }
+.empty { margin: 4px 0 0; padding: 12px 2px 0; border-top: 1px solid var(--line); color: var(--ink-3); font-size: 13px; }
+
+/* ---------- tells ----------
+   One line that says what is going on: a glyph, a few words, and the rest
+   behind (i). Glyphs are drawn in ink, never in a state colour. */
+.tell { display: inline-flex; align-items: flex-start; gap: 9px; max-width: 100%; }
+.tell:has(.tell-more) { cursor: help; }
+.tell-icon { width: 16px; height: 16px; margin-top: 2px; color: var(--ink-4); transition: color var(--t-std); }
+.tell-text { min-width: 0; }
+.tell-text strong { color: var(--ink-2); font-weight: 510; }
+.tell-text .dim { color: var(--ink-4); }
+.tell-more {
+  position: relative; flex: none; display: grid; place-items: center; width: 20px; height: 20px; margin: 0 0 0 -4px; padding: 0;
+  border: 0; border-radius: 50%; background: none; color: var(--ink-4); cursor: pointer;
+  transition: color var(--t-micro), background-color var(--t-micro), transform var(--t-micro) var(--ease-out);
+}
+.tell-more::after { content: ""; position: absolute; inset: -9px; } /* a 38px target on a 20px button */
+.tell-more svg { width: 14px; height: 14px; }
+.tell-more:active { transform: scale(.92); }
+.tell-more:focus-visible { border-radius: 50%; outline-offset: 1px; }
+.tell-more[aria-expanded="true"] { color: var(--ink); background: var(--press); }
+@media (hover: hover) {
+  .tell:hover .tell-icon, .tell:hover .tell-more { color: var(--ink-2); }
+}
+.tell-rest { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+
+/* the tip: the rest of a tell. It floats, so it gets a shadow. */
+.tip {
+  position: absolute; z-index: 15; top: 0; left: 0; width: max-content; max-width: min(300px, calc(100vw - 24px)); padding: 9px 12px;
+  background: var(--raise-2); border: 1px solid var(--line-2); border-radius: 9px; color: var(--ink-2); font-size: 12.5px; line-height: 1.45;
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, .5), 0 12px 32px -8px rgba(0, 0, 0, .7);
+  opacity: 0; visibility: hidden; pointer-events: none; transform: translateY(-4px) scale(.97); transform-origin: 16px 0;
+  transition: opacity 110ms var(--ease-in), transform 110ms var(--ease-in), visibility 0s 110ms;
+}
+.tip.up { transform: translateY(4px) scale(.97); transform-origin: 16px 100%; }
+.tip.on {
+  opacity: 1; visibility: visible; pointer-events: auto; transform: none;
+  transition: opacity 140ms var(--ease-out), transform var(--t-std) var(--spring), visibility 0s;
+}
 
 .foot { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px 24px; margin-top: 56px; padding-top: 14px; border-top: 1px solid var(--line); color: var(--ink-4); font-size: 12px; }
 .keys { display: inline-flex; align-items: center; gap: 5px; }
@@ -505,7 +542,6 @@ html.viewing { overflow: hidden; }
   .row .name { grid-column: 2; grid-row: 1; }
   .row .glyph-slot { grid-row: 1 / span 2; }
   .row .meta { grid-column: 3; grid-row: 2; width: auto; font-size: 11.5px; }
-  .empty { padding-right: 2px; }
   .row .actions { grid-column: 3; grid-row: 1; min-width: 0; }
   #nearby .actions, #mine .actions { min-width: 0; }
   .row.mine .meta { grid-row: 1 / span 2; grid-column: 3; }

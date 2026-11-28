@@ -13,12 +13,14 @@ These calls were made without a full interview, from "more refined, Linear-style
 - No command palette. Single-key shortcuts cover the few actions there are.
 - Asked for later (28 Nov 2026): "fancy" animation when devices appear and disappear, different per kind of device. Read as: the device strip is where the product is alive, so it may do more than a row does, but it stays gear, not a cartoon. Each motion is something that device really does (a lid opens, a phone is picked up, a prompt blinks), it plays once, and it is over in about half a second.
 
+- Asked for later (28 Nov 2026, after a phone screenshot): "UI is cluttered with text, maybe icons that explain what is going on, more text on hover". Read as: status and empty states were paragraphs, and four of them on one phone screen is a wall. Each is now one line (a "tell"), with the rest behind ⓘ. Not read as: fewer sections, or less text in the pairing panel, where the long lines are disclosures at the point of consent.
+
 ## 1. People & moment
 
 - Primary user: one person with two or three of their own devices, or two people at the same desk.
 - Context: opened for 30 seconds to move one thing, several times a week. Desktop and phone equally.
 - The one job: a file dropped here is on the other device in two actions (drop, then Download).
-- The riskiest moment: the other device doesn't appear. Protected by an empty state that says what to do, a pairing code and QR one key away (`I`), and a plain-words hint when a device is found but can't be reached.
+- The riskiest moment: the other device doesn't appear. Protected by an empty state whose one line is the thing to do, a pairing code and QR one key away (`I`), and a one-line hint under the chips when a device is found but can't be reached, with the fix behind ⓘ.
 
 ## 2. Personality
 
@@ -27,8 +29,9 @@ These calls were made without a full interview, from "more refined, Linear-style
 - Never: playful, promotional, or chatty. No hero headline, no illustrations.
 - Voice: short declarative sentences that say what is true and what to do next.
   - Button: "Download", "Pair a device", "Copy link"
-  - Error: "Can't reach Office iMac directly. Check that both devices are on the same Wi‑Fi (guest networks often block this). Retrying."
-  - Empty: "No devices nearby yet. Open Sharerare on another device on the same Wi‑Fi and it appears here by itself."
+  - Error: "Can't reach Office iMac · Retrying", and behind ⓘ: "Check that both devices are on the same Wi‑Fi. Guest networks often block direct links."
+  - Empty: "Open Sharerare on another device on this Wi‑Fi", and behind ⓘ: "It appears here by itself. Not showing up? Use “Pair a device” at the top."
+- A line on the page is at most about seven words. If it needs a second sentence, that sentence goes behind ⓘ.
 
 ## 3. Visual system
 
@@ -49,6 +52,7 @@ Rules:
 - Green, amber and red appear only as link state. They are never decoration. One exception, asked for after a phone test: "Download all / .zip" is tinted green (outline, text, 8% fill), because a grey outline button got lost on a small screen. Green there still means "bytes will move over the link". Nothing else gets the tint.
 - Link lights live on device chips and the wordmark only. File rows carry no dots.
 - A device chip also carries a 14px line glyph for the kind of device: phone, tablet, computer, terminal, or a plain square when it doesn't say. It is drawn in the chip's text colour (never a state colour), so it dims with the chip when the device can't be reached. The kind comes from the device itself (`device` in its hello, checked against the known kinds), or from its name for pages that don't send one.
+- Tells (status and empty lines) start with a 16px line glyph that says what kind of thing is going on, drawn in `--ink-4`, never in a state colour: Wi‑Fi (nothing found yet), the logo's two dots with three points between them (linking) or a slash between them (no link), a tray (linked, nothing shared), an upload arrow, a clock, a globe (on another network), a magnifier (no matches). One glyph per line, and only on lines that stand alone. File rows still carry none.
 - One bright (white) button on screen at a time: the action of the row under the pointer or focus. Everything else is a quiet outline. The green "Download all / .zip" pair in the Nearby header is tinted, never filled.
 
 ### Type
@@ -60,7 +64,7 @@ Rules:
 
 - One 736px column. 4px spacing scale. Rows are 46px with hairline separators, not cards.
 - Radius: 6–7px controls, 10px composer, 12px popover, full-round device chips.
-- Depth only where something floats: the popover and toasts get a shadow. Nothing else does.
+- Depth only where something floats: the popover, toasts and tips get a shadow. Nothing else does.
 - One soft top glow on the page. No textures, no gradients on surfaces.
 
 ## 4. Motion
@@ -87,6 +91,8 @@ Rules:
 - Destructive: removing your own item is instant with a 6-second "Undo" toast. No confirm dialogs.
 - Progress: a hairline along the bottom of the row plus percent and speed in the meta column. No spinners.
 - Errors: inline next to the cause. A shake only on the pairing-code field.
+- Tells: a status or empty state is one line: glyph, a few words, ⓘ. The rest is a tip under the line (above it when there is no room). With a mouse it opens on hover or keyboard focus of the line after 140ms and leaves with the pointer; a click or a tap toggles it, and it then stays until a tap anywhere, `Esc` or a resize. One tip at a time. The tip is 300px at most, never wider than the window less 12px a side, and enters in 140ms from 4px away, leaves in 110ms. The rest is always in the page for screen readers, so the tip itself is hidden from them.
+- A tell never repeats another one on screen. Found a device but no link: the line under the chips says "Can't reach …", and Nearby says "No link yet", not "Linking".
 - The filter field always has a hairline frame and a raised fill, so it reads as a field next to the tinted button (it vanished on phones when it only had a frame on focus).
 - Device chips are filters: clicking one narrows Nearby to that device (clicking its name on a row does the same), and "Download all" then reads "Download all from <device>". It always acts on what the list shows. While a batch waits, the same button reads "Cancel N queued".
 - "Download all" and ".zip" are one segmented control. While a .zip is being built it reads "Zipping 3 of 9 | Cancel". On phones the label never names the device (the picked chip already does).
@@ -95,6 +101,7 @@ Rules:
 - The pairing panel has a close button. On phones it is a bottom sheet that never covers the top 96px (dimmed, tap to close) and scrolls inside.
 - The pairing panel says who is paired, right under "Visible on this network", with "Unpair all", because hiding does not undo a pairing and that surprised people.
 - Activity is the last group: 36px rows, time (mono), a direction arrow (green when it left this device), one sentence, size. Twelve shown, "Show all" for the rest.
+- ⓘ is a 20px button with a 38px touch target. The text of the line opens the tip too.
 - Keyboard: `O` choose files, `⌘V` paste, `I` pair, `/` filter, `↑` `↓` move between rows, `↵` run the row's action, `Space` preview, `←` `→` step through previews, `⌫` stop sharing, `Esc` close.
 - Closing the tab while others are linked and you're sharing asks for confirmation, because it takes your files offline.
 
@@ -126,4 +133,5 @@ Failure path: if the sender leaves, its rows leave too and the download reports 
 - No second bright button in view.
 - No dots, badges or icons on rows that repeat what the device strip already says.
 - No bounce on errors or on the unreachable state.
+- No paragraph where a line will do. Nothing important only behind ⓘ: the line itself says what is happening or what to do.
 - No marketing copy. The only promise on the page is the footer: "Direct, device to device. Nothing is uploaded."

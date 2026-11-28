@@ -538,7 +538,7 @@ test('text notes sync instantly; removing and undo propagate', { skip }, async (
   // A removes it: it disappears on B. Undo brings it back.
   await a.page.click('#mine .row .remove');
   await b.page.waitForFunction(() => document.querySelectorAll('#nearby .row').length === 0);
-  assert.match(await b.page.$eval('#nearby-empty', (e) => e.textContent), /Nothing shared nearby yet/);
+  assert.match(await b.page.$eval('#nearby-empty', (e) => e.textContent), /Nothing from Laptop yet/);
   await a.page.click('.toast .btn');
   await b.page.waitForFunction(() => document.querySelectorAll('#nearby .row').length === 1);
 
@@ -558,7 +558,7 @@ test('when a device leaves, its files vanish from the others', { skip }, async (
   await b.page.waitForFunction(() => document.querySelectorAll('#nearby .row').length === 1);
   await a.close();
   await b.page.waitForFunction(() => document.querySelectorAll('#nearby .row').length === 0 && document.querySelectorAll('#devices li').length === 1, { timeout: 15_000 });
-  assert.match(await b.page.$eval('#nearby-empty', (e) => e.textContent), /No devices nearby yet/);
+  assert.match(await b.page.$eval('#nearby-empty', (e) => e.textContent), /Open Sharerare on another device on this Wi‑Fi/);
 });
 
 test('device chips say what kind of device it is, and a device that leaves powers down', { skip }, async (t) => {
@@ -719,7 +719,7 @@ test('the pairing panel names the network; a device seen on another one is expla
     m.net = { id: 'ZZZZ', family: 'IPv6', via: 'Some Mobile Carrier' };
     m.announce();
   });
-  await a.page.waitForFunction(() => /Phone reaches the internet a different way/.test(document.querySelector('#devices-hint').textContent), { timeout: 5000 });
+  await a.page.waitForFunction(() => /Phone is on another network/.test(document.querySelector('#devices-hint').textContent), { timeout: 5000 });
   assert.deepEqual(await linkedNames(a), ['Phone']);
   assert.deepEqual([...a.errors, ...b.errors], []);
 });
@@ -795,7 +795,16 @@ test('unreachable devices: hidden when only the network is shared, shown when pa
   t.after(() => paired.close());
   await a.page.waitForFunction((id) => document.querySelector(`#devices li[data-key="${id}"] .led.wait`), {}, 'y'.repeat(24));
   await a.page.waitForFunction(() => document.querySelector('#devices .led.bad'), { timeout: 20_000 });
-  assert.match(await a.page.$eval('#devices-hint', (e) => e.textContent), /Can't reach .* directly/);
+  assert.match(await a.page.$eval('#devices-hint .tell-text', (e) => e.textContent), /^Can't reach .+ · Retrying$/);
+  // What to do about it is one tap away, and always there for screen readers.
+  assert.match(await a.page.$eval('#devices-hint .tell-rest', (e) => e.textContent), /same Wi‑Fi/);
+  assert.equal(await a.page.$eval('.tip', (e) => e.classList.contains('on')), false);
+  await a.page.click('#devices-hint .tell-more');
+  assert.match(await a.page.$eval('.tip.on', (e) => e.textContent), /same Wi‑Fi/);
+  assert.equal(await a.page.$eval('#devices-hint .tell-more', (e) => e.getAttribute('aria-expanded')), 'true');
+  await a.page.keyboard.press('Escape');
+  assert.equal(await a.page.$eval('.tip', (e) => e.classList.contains('on')), false);
+  assert.equal(await a.page.$eval('#devices-hint .tell-more', (e) => e.getAttribute('aria-expanded')), 'false');
   // The healthy link is untouched and still transfers.
   await drop(a, [{ name: 'still-works.txt', text: 'ok' }]);
   await b.page.waitForFunction(() => document.querySelector('#nearby .row .name')?.textContent === 'still-works.txt');

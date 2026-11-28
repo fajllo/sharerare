@@ -122,14 +122,18 @@ addEventListener('pointerout', (e) => {
 addEventListener('click', (e) => {
   const host = tellOf(e.target);
   if (!host || e.target.closest('a, button:not(.tell-more)')) return;
+  // Inside a label the words belong to its control; only (i) opens the tip.
+  if (host.closest('label') && !e.target.closest('.tell-more')) return;
   if (tipState.host === host) {
     closeTip();
     tipState.snoozed = host; // closed by hand: hover doesn't bring it straight back
   } else openTip(host, true);
 });
 addEventListener('pointerdown', (e) => {
-  if (tipState.host && !tipState.host.contains(e.target)) closeTip();
+  if (tipState.host && !tipState.host.contains(e.target) && !tip.contains(e.target)) closeTip();
 });
+// A tap on the tip closes it on the click, so the tap never lands on what is under it.
+tip.addEventListener('click', closeTip);
 addEventListener('focusin', (e) => {
   if (!e.target.matches?.('.tell-more:focus-visible')) return;
   const host = tellOf(e.target);
@@ -139,6 +143,10 @@ addEventListener('focusout', (e) => {
   if (tipState.host && !tipState.pinned && tellOf(e.target) === tipState.host) closeTip();
 });
 addEventListener('resize', closeTip);
+// The tip is placed once. It lets go when its line scrolls inside a panel.
+addEventListener('scroll', (e) => {
+  if (tipState.host && (e.target !== document || tipState.host.closest('.pop'))) closeTip();
+}, { capture: true, passive: true });
 
 // The drawing on a device chip: a phone, a tablet, a computer or a terminal.
 function deviceGlyph(kind) {
@@ -871,9 +879,11 @@ function renderNet() {
   $('net-id').textContent = n.id;
   $('net-via').textContent = [n.via, n.family].filter(Boolean).join(' · ');
   const routes = mesh.split?.map((s) => s.via || s.id).join(' and ');
+  // Said out loud only when something is wrong; the rest is behind (i).
+  $('net-note').hidden = !routes;
   $('net-note').textContent = routes
     ? `This device is using two connections at once (${routes}). Turn off mobile data or a VPN so it is found on Wi‑Fi.`
-    : 'Devices appear by themselves when this matches on both.';
+    : '';
 }
 
 let renderQueued = false;
@@ -1051,6 +1061,7 @@ function openPair() {
 }
 function closePair() {
   if (pair.hidden) return;
+  if (tipState.host && pair.contains(tipState.host)) closeTip();
   $('pair-scrim').hidden = true;
   popOut(pair);
   pairBtn.setAttribute('aria-expanded', 'false');
@@ -1058,7 +1069,7 @@ function closePair() {
 pairBtn.addEventListener('click', () => (pair.hidden ? openPair() : closePair()));
 $('pair-close').addEventListener('click', () => { closePair(); pairBtn.focus({ focusVisible: false }); });
 addEventListener('pointerdown', (e) => {
-  if (!pair.hidden && !pair.contains(e.target) && !pairBtn.contains(e.target) && !e.target.closest('.empty')) closePair();
+  if (!pair.hidden && !pair.contains(e.target) && !pairBtn.contains(e.target) && !tip.contains(e.target) && !e.target.closest('.empty')) closePair();
 });
 $('copy-link').addEventListener('click', async (e) => {
   const ok = await copyText(pairLink());
@@ -1112,8 +1123,8 @@ function renderPaired() {
   line.hidden = !peers.length && !joined.length;
   if (line.hidden) return;
   $('paired-names').textContent = peers.length
-    ? `Paired with ${listNames(peers)}. Paired devices see each other even when hidden.`
-    : 'Paired codes are remembered. Paired devices see each other even when hidden.';
+    ? `Paired with ${listNames(peers)}`
+    : 'Paired codes are remembered';
 }
 $('unpair').addEventListener('click', () => {
   // A new code locks out everyone who paired with the old one; forgetting the

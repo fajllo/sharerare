@@ -709,6 +709,19 @@ test('the pairing panel names the network; a device seen on another one is expla
   assert.match(label, /^[A-HJ-NP-Z2-9]{4}$/);
   assert.equal(await a.page.$eval('#net-line', (e) => e.hidden), false);
   assert.match(await a.page.$eval('#net-via', (e) => e.textContent), /local dev server/);
+  // Nothing wrong with the network: the explanation waits behind (i).
+  assert.equal(await a.page.$eval('#net-note', (e) => e.hidden), true);
+  await a.page.click('#net-line .tell-more');
+  assert.match(await a.page.$eval('.tip.on', (e) => e.textContent), /appear by themselves when it is the same on both/);
+  assert.equal(await a.page.$eval('#pair', (e) => e.hidden), false);
+  // (i) inside a switch's label explains the switch and leaves it alone; the label still belongs to the switch.
+  await a.page.click('#pair .switch-row[for="wan"] .tell-more');
+  assert.match(await a.page.$eval('.tip.on', (e) => e.textContent), /each side learns the other's public IP/);
+  assert.equal(await a.page.$eval('#wan', (e) => e.checked), false);
+  await a.page.keyboard.press('Escape');
+  assert.equal(await a.page.$eval('.tip', (e) => e.classList.contains('on')), false);
+  assert.equal(await a.page.$eval('#pair', (e) => e.hidden), false, 'Esc closed the tip, not the panel');
+  assert.deepEqual(await a.page.$$eval('#pair .switch-row', (els) => els.map((e) => e.control?.id)), ['visible', 'wan']);
   assert.equal(await b.page.evaluate(() => window.sharerare.mesh.net.id), label, 'same network, same label');
   assert.equal(await a.page.$eval('#devices-hint', (e) => e.textContent), '');
 
@@ -745,6 +758,7 @@ test('sockets seen on two networks: the network room is redialled, then the pane
   assert.equal(await b.page.evaluate(() => window.sharerare.mesh.netRedials), 2);
   await b.page.click('#pair-btn');
   await b.page.waitForSelector('#pair:not([hidden])');
+  assert.equal(await b.page.$eval('#net-note', (e) => e.hidden), false, 'a problem is said out loud');
   assert.match(await b.page.$eval('#net-note', (e) => e.textContent), /two connections at once \(local dev server and Some Mobile Carrier\)/);
   // The direct link survived the redials.
   assert.deepEqual(await linkedNames(a), ['Phone']);

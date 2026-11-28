@@ -92,7 +92,7 @@
       <h3>Pair a device</h3>
       <button class="btn icon" id="pair-close" type="button" aria-label="Close" title="Close (Esc)"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M5 5l10 10M15 5 5 15"/></svg></button>
     </div>
-    <p class="pop-lead">Devices on the same Wi‑Fi usually appear by themselves. If one doesn't, scan this on it, or type the code there.</p>
+    <p class="pop-lead"><span class="tell"><span class="tell-text">Scan it or type the code on the other device.</span><button class="tell-more" type="button" aria-label="More about this" aria-describedby="pair-rest" aria-expanded="false"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 17.5a7.5 7.5 0 1 0 0-15 7.5 7.5 0 0 0 0 15ZM10 9.25v4.25M10 6.5h.01"/></svg></button><span class="tell-rest" id="pair-rest">Devices on the same Wi‑Fi usually appear by themselves. This is for one that doesn't. Pairing only introduces the devices: files always travel directly between them.</span></span></p>
     <div class="pair-main">
       <div class="qr" id="qr" aria-hidden="true"></div>
       <div class="pair-code">
@@ -109,29 +109,27 @@
       </div>
       <p class="join-error" id="join-error" role="alert"></p>
     </form>
-    <label class="switch-row">
+    <label class="switch-row" for="visible">
       <span>
-        <strong>Visible on this network</strong>
-        <small>Off: only devices you pair with a code can see you.</small>
+        <span class="tell"><strong class="tell-text" id="visible-name">Visible on this network</strong><button class="tell-more" type="button" aria-label="More about this" aria-describedby="visible-rest" aria-expanded="false"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 17.5a7.5 7.5 0 1 0 0-15 7.5 7.5 0 0 0 0 15ZM10 9.25v4.25M10 6.5h.01"/></svg></button><span class="tell-rest" id="visible-rest">Off: only devices you pair with a code can see you. Paired devices see each other even when hidden.</span></span>
       </span>
-      <input type="checkbox" id="visible" class="switch" checked>
+      <input type="checkbox" id="visible" class="switch" aria-labelledby="visible-name" aria-describedby="visible-rest" checked>
     </label>
     <p class="pop-paired" id="paired-line" hidden>
       <span id="paired-names"></span>
       <button class="link" id="unpair" type="button">Unpair all</button>
     </p>
-    <label class="switch-row">
+    <label class="switch-row" for="wan">
       <span>
-        <strong>Allow links over the internet</strong>
-        <small>Only with paired devices that allow it too. Files still go straight between the devices, and each side learns the other's public IP.</small>
+        <span class="tell"><strong class="tell-text" id="wan-name">Allow links over the internet</strong><button class="tell-more" type="button" aria-label="More about this" aria-describedby="wan-rest" aria-expanded="false"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 17.5a7.5 7.5 0 1 0 0-15 7.5 7.5 0 0 0 0 15ZM10 9.25v4.25M10 6.5h.01"/></svg></button><span class="tell-rest" id="wan-rest">Only with paired devices that allow it too. Files still go straight between the devices, and each side learns the other's public IP.</span></span>
+        <small id="wan-note">Paired devices see your public IP.</small>
       </span>
-      <input type="checkbox" id="wan" class="switch">
+      <input type="checkbox" id="wan" class="switch" aria-labelledby="wan-name" aria-describedby="wan-note wan-rest">
     </label>
     <p class="pop-net" id="net-line" hidden>
-      <span>This device's network <b id="net-id"></b> <small id="net-via"></small></span>
-      <small id="net-note">Devices appear by themselves when this matches on both.</small>
+      <span class="tell"><svg class="tell-icon" viewBox="0 0 20 20" aria-hidden="true"><path d="M10 15.5h.01M7.5 13a3.5 3.5 0 0 1 5 0M5 10.5a7 7 0 0 1 10 0M2.6 8a10.5 10.5 0 0 1 14.8 0"/></svg><span class="tell-text">Network <b id="net-id"></b> <small id="net-via"></small></span><button class="tell-more" type="button" aria-label="More about this" aria-describedby="net-rest" aria-expanded="false"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 17.5a7.5 7.5 0 1 0 0-15 7.5 7.5 0 0 0 0 15ZM10 9.25v4.25M10 6.5h.01"/></svg></button><span class="tell-rest" id="net-rest">The network the pairing service sees this device on. Devices appear by themselves when it is the same on both.</span></span>
+      <small id="net-note" hidden></small>
     </p>
-    <p class="pop-foot">Pairing only introduces the devices. Files always travel directly between them, so both need to be on the same network.</p>
   </div>
 
   <div class="frame" id="frame" aria-hidden="true">

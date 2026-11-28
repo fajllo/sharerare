@@ -134,7 +134,7 @@ builds `dist/npm/` (only the CLI, the shared protocol, ZIP and QR code, the READ
 
 ```bash
 npm login
-npm publish dist/sharerare-0.2.0.tgz
+npm publish ./dist/sharerare-0.2.0.tgz
 ```
 
 The version lives in [cli/npm.json](cli/npm.json); raise it before each publish. The npm account needs two-factor authentication to publish. A brand-new package shows as `0.0.0-stage` for a minute or two while npm processes it.
@@ -163,11 +163,13 @@ The version lives in [cli/npm.json](cli/npm.json); raise it before each publish.
 npm test
 ```
 
-72 tests. The signaling, presence, end-to-end, CLI and package ones run against the real Worker under `wrangler dev`:
+73 tests. The signaling, presence, end-to-end, CLI and package ones run against the real Worker under `wrangler dev`:
 
 - **Room logic** (7): grouping by IPv4 address and IPv6 /64, local addresses sharing one network under `wrangler dev`, pairing-code validation, the network label never containing the address.
 - **Signaling** (8): introductions, each client told its network label (and unable to forge it), relay only to the addressed peer with a server-stamped sender, room isolation, reconnect without a false "left", keep-alive, refusal of bad ids, bad codes and cross-origin sockets, strict CSP, no external hosts in any asset.
 - **End to end in real Chrome** (13): two devices link directly; Download all for everything and for one picked device, with the queue; Download as .zip from two devices (folders, duplicate names, CRCs checked by Python's `zipfile`); hiding while paired and "Unpair all"; hiding drops the device on the other side even when its link can't close; a silent link is dropped; the pairing panel closes on a phone (close button, tap above the sheet); the internet opt-in (STUN only for paired devices that allow it, local route still used on the same network); the activity log on both sides, across a reload; preview of an image, an HTML file (shown as text, its scripts never run), a CSV table and a WAV file, with arrow keys, Save without a second transfer, and Space/Esc; the network label in the pairing panel and the explanation when a linked device is seen on another network; the redial when a device's own sockets disagree; a 48 MB file and a file with a Polish name arrive byte-exact; notes, remove, undo and rename propagate; a device leaving takes its files with it; a hidden device is reachable only by code; pairing-form errors; an unreachable device that only shares the network stays hidden, a paired one is shown as unreachable, and neither disturbs healthy links.
+
+- **Sections and tells** (1, plus assertions in the tests above): a section that is on the page from the start comes in once and is never replayed, and one that shows up later fades in for 220ms; an empty page has no Activity section; (i) opens the rest of a line, `Esc` closes the tip before the pairing panel, and (i) in a switch row leaves the switch alone.
 
 - **Device kinds** (3): this device as phone, tablet or computer from the user agent (an iPad in desktop mode included); another device from the kind it says, only if that is a known kind, else from its name; a glyph and a label for every kind. One more end-to-end test checks the chips in Chrome: the kind and glyph on each, a made-up kind ignored, and two devices leaving at once each powering down in place with their names intact.
 

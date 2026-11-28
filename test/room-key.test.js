@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { networkKey, networkInfo, roomName, CODE_RE, PEER_RE } from '../worker/room-key.js';
+import { networkKey, networkInfo, roomName, mayJoin, CODE_RE, KEY_RE, PEER_RE } from '../worker/room-key.js';
 
 test('IPv4 devices behind one router share a network key', () => {
   assert.equal(networkKey('83.12.4.201'), '83.12.4.201');
@@ -68,4 +68,29 @@ test('network info: same network, same label; never the address itself', async (
   const local = await networkInfo('192.168.1.7', 'Whatever');
   assert.deepEqual({ family: local.family, via: local.via }, { family: null, via: 'local dev server' });
   assert.equal(local.id, (await networkInfo('127.0.0.1')).id);
+});
+
+test('guessing pairing codes is slowed down per network; the network room and the dev server are not', async () => {
+  const calls = [];
+  const limiter = (left) => ({ limit: async ({ key }) => { calls.push(key); return { success: left-- > 0 }; } });
+  const two = limiter(2);
+  assert.equal(await mayJoin({ code: 'K7M2QX', ip: '83.12.4.201', limiter: two }), true);
+  assert.equal(await mayJoin({ code: 'K7M2QY', ip: '83.12.4.201', limiter: two }), true);
+  assert.equal(await mayJoin({ code: 'K7M2QZ', ip: '83.12.4.201', limiter: two }), false, 'over the budget');
+  // Counted per network: the address, or the /64 so a device can't just pick another IPv6 address.
+  await mayJoin({ code: 'K7M2QX', ip: '2a02:a31a:e13d:4c00:1c2d:3e4f:5a6b:7c8d', limiter: limiter(1) });
+  assert.deepEqual(calls, ['83.12.4.201', '83.12.4.201', '83.12.4.201', '2a02:a31a:e13d:4c00']);
+  const none = limiter(0);
+  assert.equal(await mayJoin({ code: null, ip: '83.12.4.201', limiter: none }), true, 'the network room');
+  assert.equal(await mayJoin({ code: '', ip: '83.12.4.201', limiter: none }), true);
+  assert.equal(await mayJoin({ code: 'K7M2QX', ip: '192.168.1.7', limiter: none }), true, 'local dev server');
+  assert.equal(await mayJoin({ code: 'K7M2QX', ip: '83.12.4.201', limiter: undefined }), true, 'no limiter configured');
+  assert.equal(await mayJoin({ code: 'K7M2QX', ip: '83.12.4.201', limiter: { limit: async () => { throw new Error('down'); } } }), true, 'a broken limiter does not stop pairing');
+  assert.equal(calls.length, 4);
+});
+
+test('a reconnect key is 16 to 40 lowercase letters and digits', () => {
+  assert.equal(KEY_RE.test('abcdefghijklmnop'), true);
+  assert.equal(KEY_RE.test('a1'.repeat(12)), true);
+  for (const bad of ['short', 'ABCDEFGHIJKLMNOP', 'abcdefghijklmno!', 'a'.repeat(41), '']) assert.equal(KEY_RE.test(bad), false, bad);
 });

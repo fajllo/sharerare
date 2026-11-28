@@ -6,7 +6,7 @@
 // over the direct peer-to-peer link and never reach this Worker.
 
 import { DurableObject } from 'cloudflare:workers';
-import { PEER_RE, networkInfo, roomName } from './room-key.js';
+import { KEY_RE, PEER_RE, mayJoin, networkInfo, roomName } from './room-key.js';
 
 const MAX_PEERS_PER_ROOM = 32;
 const MAX_MESSAGE_BYTES = 16 * 1024;
@@ -33,10 +33,15 @@ export default {
     }
     const peer = url.searchParams.get('peer') || '';
     if (!PEER_RE.test(peer)) return new Response('Bad peer id', { status: 400 });
+    const key = url.searchParams.get('key');
+    if (key !== null && !KEY_RE.test(key)) return new Response('Bad key', { status: 400 });
 
     const ip = request.headers.get('CF-Connecting-IP');
     const name = roomName({ code: url.searchParams.get('room'), ip });
     if (!name) return new Response('Bad room code', { status: 400 });
+    if (!(await mayJoin({ code: url.searchParams.get('room'), ip, limiter: env.CODE_JOINS }))) {
+      return new Response('Too many pairing attempts from this network. Try again in a minute.', { status: 429 });
+    }
 
     // Tell the client which network we see it on (shown in the pairing panel).
     const headers = new Headers(request.headers);
@@ -91,10 +96,18 @@ export class Room extends DurableObject {
   }
 
   async fetch(request) {
-    const peer = new URL(request.url).searchParams.get('peer');
+    const params = new URL(request.url).searchParams;
+    const peer = params.get('peer');
+    const key = params.get('key') || null;
 
-    // A reconnecting tab replaces its old socket.
-    for (const old of this.ctx.getWebSockets(peer)) {
+    // A reconnecting tab replaces its old socket, and only that tab can: peer
+    // ids are announced to the whole room, the key that came with one is not.
+    // (Clients from before keys send none, and can still replace each other.)
+    const mine = this.ctx.getWebSockets(peer);
+    if (mine.some((old) => { const a = old.deserializeAttachment(); return a && !a.gone && (a.key ?? null) !== key; })) {
+      return new Response('Peer id in use', { status: 409 });
+    }
+    for (const old of mine) {
       try { old.close(4000, 'replaced'); } catch {}
     }
     const others = this.ctx.getWebSockets()
@@ -105,7 +118,7 @@ export class Room extends DurableObject {
 
     const { 0: client, 1: server } = new WebSocketPair();
     this.ctx.acceptWebSocket(server, [peer]);
-    server.serializeAttachment({ peer, seen: Date.now() });
+    server.serializeAttachment({ peer, key, seen: Date.now() });
     let net = null;
     try { net = JSON.parse(request.headers.get('X-Sharerare-Net')); } catch {}
     server.send(JSON.stringify({ t: 'peers', peers: [...new Set(others)], net }));

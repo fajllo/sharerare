@@ -4,6 +4,8 @@
 export const CODE_RE = /^[A-HJ-NP-Z2-9]{6}$/;
 // Peer ids are random per page load, generated in the browser.
 export const PEER_RE = /^[a-z0-9]{20,40}$/;
+// A secret a page sends with its peer id, so only it can reconnect under that id.
+export const KEY_RE = /^[a-z0-9]{16,40}$/;
 
 function expandIPv6(ip) {
   const [head, tail] = ip.split('::');
@@ -61,4 +63,20 @@ export async function networkInfo(ip, provider) {
 export function roomName({ code, ip }) {
   if (code != null && code !== '') return CODE_RE.test(code) ? `code:${code}` : null;
   return `net:${networkKey(ip)}`;
+}
+
+// Pairing codes are short, so guessing them has to be slow: each network (an
+// IPv4 address or an IPv6 /64) gets a budget of code-room connections a
+// minute. `limiter` is a Workers rate limiter ({ limit({ key }) -> { success } }).
+// The network room needs no budget (its name is the caller's own address),
+// and neither does the local dev server.
+export async function mayJoin({ code, ip, limiter }) {
+  if (code == null || code === '' || !limiter) return true;
+  const key = networkKey(ip);
+  if (key === 'local') return true;
+  try {
+    return (await limiter.limit({ key })).success !== false;
+  } catch {
+    return true; // a limiter that is down must not take pairing down with it
+  }
 }

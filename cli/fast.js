@@ -59,9 +59,10 @@ export const validOffer = (offer) => Boolean(offer) && Number.isInteger(offer.po
 
 export class FastPath {
   // mesh: the CliMesh. port: where to listen (0 = any free port).
-  constructor(mesh, { port = 0 } = {}) {
+  constructor(mesh, { port = 0, connectTimeout = CONNECT_TIMEOUT } = {}) {
     this.mesh = mesh;
     this.port = port;
+    this.connectTimeout = connectTimeout;
     this.server = null;
     this.listening = null;
     this.pending = new Map(); // identity -> { key, address, attach, timer }
@@ -178,6 +179,10 @@ export class FastPath {
   // to have the caller use the data channel instead.
   async serve(peer, upload, blob, offer) {
     if (!validOffer(offer) || !peer.pc) return false;
+    // Nothing to gain for an empty file. And a device whose port silently
+    // swallowed one attempt (a firewall) would cost every later file the
+    // same wait: stay on the data channel with it for as long as it is linked.
+    if (!blob.size || peer.fastDown) return false;
     const link = await linkAddresses(peer.pc);
     if (!link || !allowedAddress(link.remote, this.mesh.filterFor(peer))) return false;
     const psk = Buffer.from(offer.key, 'hex');
@@ -189,7 +194,7 @@ export class FastPath {
         pskCallback: () => ({ psk, identity: offer.id }),
         checkServerIdentity: () => undefined, // no certificate: the key is the identity
       });
-      const timer = setTimeout(() => { s.destroy(); resolve(null); }, CONNECT_TIMEOUT);
+      const timer = setTimeout(() => { s.destroy(); peer.fastDown = true; resolve(null); }, this.connectTimeout);
       s.once('secureConnect', () => { clearTimeout(timer); resolve(s); });
       s.once('error', () => { clearTimeout(timer); resolve(null); });
     });

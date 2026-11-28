@@ -434,7 +434,8 @@ test('activity: the sender sees who downloaded, previewed and saved what; it sur
   const b = await device('Phone');
   t.after(() => Promise.all([a.close(), b.close()]));
   await Promise.all([waitLinked(a, ['Phone']), waitLinked(b, ['Laptop'])]);
-  assert.equal(await a.page.$eval('#log-empty', (e) => e.hidden), false);
+  // Nothing happened yet: no Activity section at all.
+  assert.equal(await a.page.$eval('#log-group', (e) => getComputedStyle(e).display), 'none');
 
   await drop(a, [{ name: 'report.bin', pattern: 4096 }, { name: 'notes.txt', text: 'hello' }]);
   await b.page.waitForFunction(() => document.querySelectorAll('#nearby .row').length === 2);
@@ -463,7 +464,7 @@ test('activity: the sender sees who downloaded, previewed and saved what; it sur
   await a.page.reload();
   await a.page.waitForFunction(() => document.querySelectorAll('#log .log-row').length === 3);
   await a.page.click('#log-clear');
-  await a.page.waitForFunction(() => document.querySelectorAll('#log .log-row').length === 0 && !document.querySelector('#log-empty').hidden);
+  await a.page.waitForFunction(() => document.querySelectorAll('#log .log-row').length === 0 && getComputedStyle(document.querySelector('#log-group')).display === 'none');
   await a.page.evaluate(() => [...document.querySelectorAll('#toasts button')].find((x) => x.textContent === 'Undo').click());
   await a.page.waitForFunction(() => document.querySelectorAll('#log .log-row').length === 3);
   assert.deepEqual([...a.errors, ...b.errors], []);

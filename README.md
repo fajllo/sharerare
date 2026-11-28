@@ -114,6 +114,12 @@ Differences from the browser:
 - A native program sees all of the machine's addresses, including a public IPv6 one. The CLI only offers and accepts local-network addresses, unless `--internet` is on and the other device is paired; it never accepts a relay.
 - A bare `get` in a terminal opens a picker ([cli/picker.js](cli/picker.js)): grouped by device and folder, `Space` ticks a file or a whole folder, `/` filters, `Enter` downloads. Shared folders keep their structure in `get`, `--zip` and in the browser, where each row shows its folder. A file's folder is untrusted input: only plain segments survive (no `..`, no absolute paths), so nothing can be written outside the chosen folder.
 - `cat` is the terminal's preview: it prints text and refuses binary files on a terminal (redirect them instead).
+- **Between two terminals, files go over a direct TLS socket**, not the WebRTC data channel ([cli/fast.js](cli/fast.js)). 1 GB took about 2.5 s instead of 14 s (~400 vs ~75 MB/s, two processes on one machine). It is as private as the data channel:
+  - The downloader makes a fresh random key and id for each file and sends them inside the WebRTC link, which is already encrypted end to end. Only that device learns them, and each key works once.
+  - The socket is TLS 1.2 with `ECDHE-PSK-CHACHA20-POLY1305`: both sides prove they hold the key, and ECDHE gives forward secrecy. Standard OpenSSL, no crypto of our own.
+  - Each side only talks to the address the WebRTC link already uses, taken from its own ICE stats, never from a message. So the local-network rule and the `--internet` rule carry over unchanged.
+  - The downloader listens only while it waits for a sender, drops other addresses before TLS starts, and closes the port when nothing is expected.
+  - If the socket can't connect (a firewall, NAT over the internet), the file goes over WebRTC as before. `--port` fixes the listening port for a firewall rule, and `--webrtc-only` turns the fast path off. Browsers never announce it, so they are never offered it.
 - It needs Node 22 or newer and one native package, `node-datachannel` (prebuilt for macOS, Linux and Windows, x64 and ARM; no install scripts).
 
 ### Publishing the CLI
@@ -135,7 +141,7 @@ The version lives in [cli/npm.json](cli/npm.json); raise it before each publish.
 
 - **The sender's tab must stay open.** The file lives on the sender's device, not on a server. Close the tab and the file is gone for everyone. The app asks before you close a tab that others are linked to.
 - **Both devices must be on the same network.** This is by design.
-- **Speed is about 20 MB/s per link** in Chrome (measured locally). That is the browser's WebRTC data-channel ceiling, and slower than a plain HTTP download on a fast LAN.
+- **Speed is about 20 MB/s per link** in Chrome (measured locally). That is the browser's WebRTC data-channel ceiling, and slower than a plain HTTP download on a fast LAN. Tuning chunk size, buffering or the number of channels doesn't change it (measured: all ~45 MB/s on loopback). Two terminals skip it with a TLS socket (see Command line).
 - **Very large files on phones.** A download is assembled in the receiving browser before it is saved. Desktop Chrome moves large downloads to disk; phones may run out of memory with multi-gigabyte files.
 - **Automatic discovery depends on the public address.** It can miss a device that reaches the internet differently: a phone on mobile data, iCloud Private Relay, a VPN, or one device on IPv4 and the other on IPv6. Pairing by code covers those, and a pairing is remembered. A phone can also send one connection over Wi‑Fi and another over mobile data (seen on an iPhone while the home router could not resolve the site's name). The app notices when its own connections disagree, redials the network one twice, and says so in the pairing panel if it still disagrees.
 - **Download all saves files one by one.** The browser may ask once to allow multiple downloads.
@@ -151,7 +157,7 @@ The version lives in [cli/npm.json](cli/npm.json); raise it before each publish.
 npm test
 ```
 
-51 tests. The signaling, presence, end-to-end, CLI and package ones run against the real Worker under `wrangler dev`:
+57 tests. The signaling, presence, end-to-end, CLI and package ones run against the real Worker under `wrangler dev`:
 
 - **Room logic** (7): grouping by IPv4 address and IPv6 /64, local addresses sharing one network under `wrangler dev`, pairing-code validation, the network label never containing the address.
 - **Signaling** (8): introductions, each client told its network label (and unable to forge it), relay only to the addressed peer with a server-stamped sender, room isolation, reconnect without a false "left", keep-alive, refusal of bad ids, bad codes and cross-origin sockets, strict CSP, no external hosts in any asset.
@@ -161,6 +167,7 @@ npm test
 - **ZIP writer** (3): CRC-32, archives with UTF-8 names read back byte-exact by Python's `zipfile`, with and without ZIP64 records, safe and unique names.
 - **Picker** (4): rows grouped by device and nested folders, ticking files and folders, filter, Enter/quit, a list that changes underneath, fits the terminal.
 - **Command line** (9): folders shared with their structure, downloaded into the same folders and zipped with them, shown with their folder in Chrome; the default device name (computer name + "Terminal", never an IP address); local-address filtering and the `--internet` rules (never a relay), safe file names, usage errors, CLI to CLI (send, ls, get, `--all`, byte-exact, no overwriting), pairing from the terminal with `--pair`, notes, `cat`, `get --zip` checked by Python's `zipfile`, and CLI to a real Chrome in both directions, including a browser pairing by opening the terminal's QR link.
+- **Fast path** (6): TLS socket only to an address WebRTC was allowed to use (local, or public with `--internet`; never loopback or link-local), offers that aren't exactly a port, a 256-bit key and an id are ignored, a wrong key, a wrong id or a plain TLS client is refused, a key works once, the right key from another address is refused, the port closes when nothing is expected, and browsers, previews and public addresses get no offer. CLI to CLI also checks that the file went over TLS, that `--webrtc-only` stays on WebRTC, and that a browser never gets the TLS path.
 - **npm package** (1): exactly the files it needs, one dependency, no e-mail in the metadata, runs from the packed layout.
 
 The end-to-end tests need Google Chrome installed (set `CHROME_PATH` if it isn't in the default location). They are skipped if Chrome is missing.
@@ -208,6 +215,7 @@ public/              The whole client: index.html, styles.css, js/, fonts/, vend
   _headers           CSP and security headers
 test/                Room logic, signaling and Chrome end-to-end tests
 cli/sharerare.js     Command-line client (send, ls, get)
+cli/fast.js          Fast path between two terminals: files over TLS-PSK
 cli/lan.js           Its helpers: address filter, safe file names
 cli/npm.json         npm package metadata (name, version)
 cli/README.md        The README npm shows

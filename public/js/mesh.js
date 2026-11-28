@@ -497,6 +497,7 @@ export class Mesh extends EventTarget {
           name: str(msg.name, 40) || 'Unnamed device',
           device: str(msg.device, 20),
           net: /^[A-Z2-9]{4}$/.test(msg.net) ? msg.net : null,
+          tcp: msg.tcp === 1, // can take files over a direct TLS socket (cli/fast.js)
         };
         this.emit('peers');
       } else if (msg.t === 'shelf') {
@@ -626,7 +627,13 @@ export class Mesh extends EventTarget {
     this.downloads.set(key, d);
     const channel = (d.channel = peer.pc.createDataChannel(`file:${randomId(8)}`));
     channel.binaryType = 'arraybuffer';
-    channel.onopen = () => channel.send(JSON.stringify(preview ? { get: item.id, preview: true } : { get: item.id }));
+    channel.onopen = async () => {
+      // A subclass (the command-line client) may offer a faster path for the
+      // bytes. The answer comes back the same way, so a browser never sees it.
+      const fast = this.fastOffer && !preview ? await Promise.resolve().then(() => this.fastOffer(peer, d)).catch(() => null) : null;
+      if (d.state !== 'starting' || channel.readyState !== 'open') return d.fastClose?.();
+      channel.send(JSON.stringify({ get: item.id, ...(preview ? { preview: true } : {}), ...(fast ? { tcp: fast } : {}) }));
+    };
     channel.onmessage = (e) => {
       if (d.state !== 'starting' && d.state !== 'active') return;
       if (typeof e.data === 'string') {
@@ -642,29 +649,35 @@ export class Mesh extends EventTarget {
         }
         return;
       }
-      const bytes = e.data.byteLength;
-      d.received += bytes;
-      peer.rx += bytes;
-      if (d.received > d.size) return this.endDownload(d, 'error', 'Transfer was corrupted');
-      if (d.sink) {
-        try { d.sink.write(e.data); } catch { return this.endDownload(d, 'error', 'Could not write the file'); }
-      } else {
-        d.loose.push(e.data);
-        d.looseBytes += bytes;
-        // Fold chunks into a Blob now and then so the browser can move them
-        // off the JS heap (Chrome spills large blobs to disk).
-        if (d.looseBytes >= COALESCE_BYTES) this.coalesce(d);
-      }
-      const elapsed = (performance.now() - d.startedAt) / 1000;
-      d.speed = elapsed > 0.25 ? d.received / elapsed : 0;
-      if (d.received === d.size) this.finishDownload(d);
-      else this.emit('progress', d);
+      this.receive(d, peer, e.data);
     };
     channel.onclose = () => {
       if (d.state === 'starting' || d.state === 'active') this.endDownload(d, 'error', 'Connection lost');
     };
     this.emit('transfer', d);
     return d;
+  }
+
+  // File bytes, from the data channel or a faster path (cli/fast.js).
+  receive(d, peer, data) {
+    if (d.state !== 'active') return;
+    const bytes = data.byteLength;
+    d.received += bytes;
+    peer.rx += bytes;
+    if (d.received > d.size) return this.endDownload(d, 'error', 'Transfer was corrupted');
+    if (d.sink) {
+      try { d.sink.write(data); } catch { return this.endDownload(d, 'error', 'Could not write the file'); }
+    } else {
+      d.loose.push(data);
+      d.looseBytes += bytes;
+      // Fold chunks into a Blob now and then so the browser can move them
+      // off the JS heap (Chrome spills large blobs to disk).
+      if (d.looseBytes >= COALESCE_BYTES) this.coalesce(d);
+    }
+    const elapsed = (performance.now() - d.startedAt) / 1000;
+    d.speed = elapsed > 0.25 ? d.received / elapsed : 0;
+    if (d.received === d.size) this.finishDownload(d);
+    else this.emit('progress', d);
   }
 
   coalesce(d) {
@@ -689,6 +702,7 @@ export class Mesh extends EventTarget {
   endDownload(d, state, error = null) {
     d.state = state;
     d.error = error;
+    try { d.fastClose?.(); } catch {}
     if (state !== 'done') {
       d.parts = []; d.loose = []; d.blob = null;
       try { d.sink?.abort(); } catch {}
@@ -733,7 +747,10 @@ export class Mesh extends EventTarget {
       this.uploads.add(upload);
       channel.send(JSON.stringify({ size: blob.size }));
       this.emit('upload', upload);
-      this.pump(peer, upload, blob).catch(() => this.endUpload(upload));
+      // The downloader offered a faster path (cli/fast.js); fall back to the
+      // data channel when this side can't use it or can't reach it.
+      const fast = msg.tcp && this.fastServe ? Promise.resolve().then(() => this.fastServe(peer, upload, blob, msg.tcp)).catch(() => false) : Promise.resolve(false);
+      fast.then((used) => used || this.pump(peer, upload, blob)).catch(() => this.endUpload(upload));
     };
     channel.onclose = () => upload && this.endUpload(upload);
   }

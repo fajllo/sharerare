@@ -134,7 +134,15 @@ test('CLI to CLI: send, ls, get by name, get --all; byte-exact, never overwritin
   assert.equal(got.code, 0, got.stderr);
   assert.match(got.stderr, /✓ .*Zażółć raport\.bin\s+6 MB\s+from Sender/);
   assert.equal(sha(path.join(dst, 'Zażółć raport.bin')), sha(big));
-  await sender.until(/✓ Getter got Zażółć raport\.bin/);
+  // Two terminals: the bytes went over the TLS fast path (cli/fast.js).
+  await sender.until(/✓ Getter got Zażółć raport\.bin \(6 MB, over TLS\)/);
+
+  // --webrtc-only keeps them on the data channel, byte-exact too.
+  const slow = mkdtempSync(path.join(tmp, 'slow-'));
+  const viaRtc = await cli(['get', 'raport', '-o', slow, '--name', 'Slow', '--webrtc-only']);
+  assert.equal(viaRtc.code, 0, viaRtc.stderr);
+  assert.equal(sha(path.join(slow, 'Zażółć raport.bin')), sha(big));
+  await sender.until(/✓ Slow got Zażółć raport\.bin \(6 MB\)\n/);
 
   // --all fetches both; the file that is already there is kept, not overwritten.
   const all = await cli(['get', '--all', '--from', 'send', '-o', dst, '--name', 'Getter']);
@@ -327,6 +335,7 @@ test('CLI and a real browser share files both ways', { skip: CHROME ? false : 'C
   const saved = path.join(dl, 'from-terminal.bin');
   for (let i = 0; i < 200 && !(existsSync(saved) && readFileSync(saved).length === 2 * 1024 * 1024 + 9); i++) await sleep(100);
   assert.equal(sha(saved), sha(file));
-  await sender.until(/✓ Browser got from-terminal\.bin/);
+  await sender.until(/✓ Browser got from-terminal\.bin \([^)]*\)\n/); // a browser never gets the TLS path
+  assert.doesNotMatch(sender.stderr, /Browser got .*over TLS/);
   assert.deepEqual(errors, []);
 });

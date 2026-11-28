@@ -12,13 +12,18 @@ import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import readline from 'node:readline';
 import { parseArgs } from 'node:util';
+import zlib from 'node:zlib';
 import { RTCPeerConnection } from 'node-datachannel/polyfill';
+import { FastPath } from './fast.js';
 import { filterSdp, fmtSize, freePath, isAllowedCandidate, looksBinary, safeName, typeOf } from './lan.js';
 import { buildRows, initialState, press, render, selectedEntries, withRows } from './picker.js';
 
 globalThis.RTCPeerConnection = RTCPeerConnection;
 const { Mesh, cleanDir, isCode, randomCode, randomId } = await import('../public/js/mesh.js');
-const { buildZip, cleanSegment, crc32, uniquePath } = await import('../public/js/zip.js');
+const { buildZip, cleanSegment, crc32: crc32js, uniquePath } = await import('../public/js/zip.js');
+// Node's own CRC-32 (22.2+) is ~10x faster than the portable one, which would
+// otherwise cap the fast path at ~330 MB/s. Same result either way.
+const crc32 = zlib.crc32 ?? crc32js;
 const { renderUnicodeCompact } = await import('../public/vendor/uqr.js');
 
 const VERSION = JSON.parse(fs.readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version;
@@ -41,6 +46,14 @@ Pairing (when a device doesn't appear by itself)
   --hidden            Don't appear on the network; only paired devices see you
   --internet          Allow a direct link over the internet with paired devices
                       that allow it too (each side learns the other's public IP)
+
+Speed (between two terminals)
+  Files go over a direct TLS socket instead of WebRTC, many times faster. The
+  key for it is made per file and sent inside the encrypted WebRTC link. If
+  the socket can't connect, WebRTC is used as before.
+  --port <port>       get: port to listen on for it (default: any free port),
+                      for a firewall rule
+  --webrtc-only       Always use WebRTC
 
 Other options
   --from <device>     get/cat: only from this device (name or part of it)
@@ -77,10 +90,16 @@ class CliMesh extends Mesh {
     if (data?.sdp?.sdp) data = { ...data, sdp: { ...data.sdp, sdp: filterSdp(data.sdp.sdp, options) } };
     return super.onRtcSignal(peer, data);
   }
+
+  // File bytes between two terminals go over a TLS socket (cli/fast.js).
+  fastOffer(peer, d) { return this.fast ? this.fast.offer(peer, d) : null; }
+  fastServe(peer, upload, blob, offer) { return this.fast ? this.fast.serve(peer, upload, blob, offer) : false; }
 }
 
 let logLink = (text) => process.stderr.write(`${text}\n`);
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+// Chunks are ArrayBuffers from WebRTC and Buffers from the fast path.
+const asBytes = (chunk) => (chunk instanceof ArrayBuffer ? new Uint8Array(chunk) : chunk);
 const err = (text) => process.stderr.write(`${text}\n`);
 const out = (text) => process.stdout.write(`${text}\n`);
 const tty = process.stderr.isTTY;
@@ -114,6 +133,7 @@ try {
       from: { type: 'string' }, out: { type: 'string', short: 'o' }, code: { type: 'string' },
       hidden: { type: 'boolean' }, pair: { type: 'boolean' }, internet: { type: 'boolean' },
       name: { type: 'string' }, url: { type: 'string' }, wait: { type: 'string' },
+      port: { type: 'string' }, 'webrtc-only': { type: 'boolean' },
       json: { type: 'boolean' }, all: { type: 'boolean' },
       help: { type: 'boolean', short: 'h' }, version: { type: 'boolean', short: 'v' },
     },
@@ -136,6 +156,9 @@ if (opt.pair && !['send', 'note'].includes(command)) fail('--pair works with sen
 if (opt.hidden && !code && !opt.pair) fail('--hidden needs --code or --pair, otherwise no device could find this one.', 2);
 if (zipName !== null && command !== 'get') fail('--zip works with get.', 2);
 const waitMs = Math.max(2, Number(opt.wait) || 15) * 1000;
+const fastPort = opt.port === undefined ? 0 : Number(opt.port);
+if (!Number.isInteger(fastPort) || fastPort < 0 || fastPort > 65535) fail('--port must be a number from 1 to 65535.', 2);
+if (opt.port !== undefined && opt['webrtc-only']) fail('--port and --webrtc-only don\'t go together.', 2);
 const myName = (opt.name || defaultName()).slice(0, 40);
 
 // The name people know this computer by, plus "Terminal" so it can be told
@@ -159,11 +182,12 @@ const myCode = opt.pair ? randomCode() : null;
 const shelf = new Map(); // id -> { meta, blob }
 const mesh = new CliMesh({
   origin,
-  getHello: () => ({ name: myName, device: 'cli' }),
+  getHello: () => ({ name: myName, device: 'cli', ...(opt['webrtc-only'] ? {} : { tcp: 1 }) }),
   getShelf: () => [...shelf.values()].map((entry) => entry.meta),
   getBlob: (id) => shelf.get(id)?.blob ?? null,
 });
 mesh.wan = Boolean(opt.internet);
+if (!opt['webrtc-only']) mesh.fast = new FastPath(mesh, { port: fastPort });
 
 async function start() {
   mesh.setRooms([...(opt.hidden ? [] : ['']), ...(code ? [code] : []), ...(myCode ? [myCode] : [])]);
@@ -287,10 +311,15 @@ async function ls() {
 
 // ---------- receiving ----------
 
+let drawn = 0;
 function progress(d) {
   if (!tty) return;
+  const now = performance.now();
+  if (now - drawn < 100 && d.received !== d.size) return; // chunks arrive faster than a terminal redraws
+  drawn = now;
   const pct = d.size ? Math.floor((d.received / d.size) * 100) : 0;
-  process.stderr.write(`\r  ${safeName(d.name).slice(0, 40).padEnd(40)} ${String(pct).padStart(3)}%  ${d.speed ? `${fmtSize(d.speed)}/s` : ''}      `);
+  const via = d.route === 'tcp' ? ' · TLS' : '';
+  process.stderr.write(`\r  ${safeName(d.name).slice(0, 40).padEnd(40)} ${String(pct).padStart(3)}%  ${d.speed ? `${fmtSize(d.speed)}/s${via}` : ''}      `);
 }
 
 // Streams one shared file into `sink` ({ write, close, abort }).
@@ -320,7 +349,7 @@ function fileSink(target) {
   const sink = {
     crc: 0,
     write: (chunk) => {
-      const bytes = new Uint8Array(chunk);
+      const bytes = asBytes(chunk);
       sink.crc = crc32(bytes, sink.crc);
       fs.writeSync(fd, bytes);
     },
@@ -474,7 +503,7 @@ async function cat() {
   let pending = Promise.resolve();
   const sink = {
     write: (chunk) => {
-      const bytes = new Uint8Array(chunk);
+      const bytes = asBytes(chunk);
       if (!checked) {
         checked = true;
         if (looksBinary(bytes)) { binary = true; throw new Error('binary'); }
@@ -548,7 +577,7 @@ async function share() {
     if (!seen.has(u)) { seen.set(u, 'started'); logLink(`→ ${who} is ${u.preview ? 'previewing' : 'downloading'} ${name}`); }
     if (!mesh.uploads.has(u) && seen.get(u) !== 'ended') {
       seen.set(u, 'ended');
-      if (u.done) logLink(`✓ ${who} ${u.preview ? 'previewed' : 'got'} ${name} (${fmtSize(u.size)})`);
+      if (u.done) logLink(`✓ ${who} ${u.preview ? 'previewed' : 'got'} ${name} (${fmtSize(u.size)}${u.route === 'tcp' ? ', over TLS' : ''})`);
       else if (!u.preview) logLink(`✗ ${who} stopped downloading ${name}`);
     }
   });

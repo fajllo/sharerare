@@ -10,7 +10,7 @@ test('npm package: contents, metadata, and it runs', () => {
   const tarball = execFileSync('node', ['scripts/pack-cli.mjs'], { encoding: 'utf8' }).trim().split('\n').pop();
   const files = execFileSync('tar', ['-tzf', tarball], { encoding: 'utf8' }).trim().split('\n').sort();
   assert.deepEqual(files, [
-    'package/LICENSE', 'package/README.md', 'package/cli/lan.js', 'package/cli/picker.js', 'package/cli/sharerare.js', 'package/package.json',
+    'package/LICENSE', 'package/README.md', 'package/cli/fast.js', 'package/cli/lan.js', 'package/cli/picker.js', 'package/cli/sharerare.js', 'package/package.json',
     'package/public/js/mesh.js', 'package/public/js/zip.js', 'package/public/vendor/uqr.js', 'package/third-party/uqr-LICENSE',
   ]);
   const pkg = JSON.parse(readFileSync('dist/npm/package.json', 'utf8'));

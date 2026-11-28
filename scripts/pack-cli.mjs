@@ -17,7 +17,7 @@ const copy = (from, to = from) => {
   mkdirSync(path.dirname(path.join(out, to)), { recursive: true });
   copyFileSync(path.join(root, from), path.join(out, to));
 };
-for (const file of ['cli/sharerare.js', 'cli/lan.js', 'cli/picker.js', 'public/js/mesh.js', 'public/js/zip.js', 'public/vendor/uqr.js', 'LICENSE']) copy(file);
+for (const file of ['cli/sharerare.js', 'cli/fast.js', 'cli/lan.js', 'cli/picker.js', 'public/js/mesh.js', 'public/js/zip.js', 'public/vendor/uqr.js', 'LICENSE']) copy(file);
 copy('cli/README.md', 'README.md');
 copy('node_modules/uqr/LICENSE', 'third-party/uqr-LICENSE');
 writeFileSync(path.join(out, 'package.json'), `${JSON.stringify(pkg, null, 2)}\n`);

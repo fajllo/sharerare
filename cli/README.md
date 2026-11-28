@@ -53,6 +53,10 @@ sharerare get --all --code K7M2QX
 
 By default links only form on the local network: no STUN or TURN server is used, so a device can't be reached from outside it. With `--internet`, a device you paired with that has "Allow links over the internet" turned on can link to you directly across networks. Each side then learns the other's public IP address. Bytes still go device to device; there is no relay, so this fails on networks that block direct connections (common on mobile data).
 
+## Faster between two terminals
+
+When both ends run `sharerare`, files go over a direct TLS socket instead of WebRTC, several times faster (1 GB in about 2.5 s instead of 14 s on one machine). It is just as private. The key is made fresh for each file, sent inside the encrypted WebRTC link, and works once. The socket is TLS 1.2 ECDHE-PSK (mutual, forward-secret). It only goes to the address the WebRTC link already uses, so the local-network and `--internet` rules stay the same. If it can't connect, the file goes over WebRTC as before.
+
 ## Options
 
 | Option | |
@@ -67,6 +71,8 @@ By default links only form on the local network: no STUN or TURN server is used,
 | `--name <name>` | How this device appears to others (default: host name) |
 | `--url <url>` | Use another Sharerare site (or set `SHARERARE_URL`) |
 | `--wait <seconds>` | How long to look for devices (default 15) |
+| `--port <port>` | `get`: port for the fast path to listen on (default: any free port) |
+| `--webrtc-only` | Don't use the fast path between two terminals |
 | `--json` | `ls`: machine-readable output |
 
 ## What the pairing service sees

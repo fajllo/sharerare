@@ -26,6 +26,7 @@
   },
   "files": [
     "cli/sharerare.js",
+    "cli/fast.js",
     "cli/lan.js",
     "cli/picker.js",
     "public/js/mesh.js",

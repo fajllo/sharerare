@@ -157,11 +157,13 @@ The version lives in [cli/npm.json](cli/npm.json); raise it before each publish.
 npm test
 ```
 
-57 tests. The signaling, presence, end-to-end, CLI and package ones run against the real Worker under `wrangler dev`:
+61 tests. The signaling, presence, end-to-end, CLI and package ones run against the real Worker under `wrangler dev`:
 
 - **Room logic** (7): grouping by IPv4 address and IPv6 /64, local addresses sharing one network under `wrangler dev`, pairing-code validation, the network label never containing the address.
 - **Signaling** (8): introductions, each client told its network label (and unable to forge it), relay only to the addressed peer with a server-stamped sender, room isolation, reconnect without a false "left", keep-alive, refusal of bad ids, bad codes and cross-origin sockets, strict CSP, no external hosts in any asset.
-- **End to end in real Chrome** (11): two devices link directly; Download all for everything and for one picked device, with the queue; Download as .zip from two devices (folders, duplicate names, CRCs checked by Python's `zipfile`); hiding while paired and "Unpair all"; hiding drops the device on the other side even when its link can't close; a silent link is dropped; the pairing panel closes on a phone (close button, tap above the sheet); the internet opt-in (STUN only for paired devices that allow it, local route still used on the same network); the activity log on both sides, across a reload; preview of an image, an HTML file (shown as text, its scripts never run), a CSV table and a WAV file, with arrow keys, Save without a second transfer, and Space/Esc; the network label in the pairing panel and the explanation when a linked device is seen on another network; the redial when a device's own sockets disagree; a 48 MB file and a file with a Polish name arrive byte-exact; notes, remove, undo and rename propagate; a device leaving takes its files with it; a hidden device is reachable only by code; pairing-form errors; an unreachable device that only shares the network stays hidden, a paired one is shown as unreachable, and neither disturbs healthy links.
+- **End to end in real Chrome** (12): two devices link directly; Download all for everything and for one picked device, with the queue; Download as .zip from two devices (folders, duplicate names, CRCs checked by Python's `zipfile`); hiding while paired and "Unpair all"; hiding drops the device on the other side even when its link can't close; a silent link is dropped; the pairing panel closes on a phone (close button, tap above the sheet); the internet opt-in (STUN only for paired devices that allow it, local route still used on the same network); the activity log on both sides, across a reload; preview of an image, an HTML file (shown as text, its scripts never run), a CSV table and a WAV file, with arrow keys, Save without a second transfer, and Space/Esc; the network label in the pairing panel and the explanation when a linked device is seen on another network; the redial when a device's own sockets disagree; a 48 MB file and a file with a Polish name arrive byte-exact; notes, remove, undo and rename propagate; a device leaving takes its files with it; a hidden device is reachable only by code; pairing-form errors; an unreachable device that only shares the network stays hidden, a paired one is shown as unreachable, and neither disturbs healthy links.
+
+- **Device kinds** (3): this device as phone, tablet or computer from the user agent (an iPad in desktop mode included); another device from the kind it says, only if that is a known kind, else from its name; a glyph and a label for every kind. One more end-to-end test checks the chips in Chrome: the kind and glyph on each, a made-up kind ignored, and two devices leaving at once each powering down in place with their names intact.
 
 - **Presence** (1): a socket that stops pinging is dropped and announced as gone; one that pings stays.
 - **ZIP writer** (3): CRC-32, archives with UTF-8 names read back byte-exact by Python's `zipfile`, with and without ZIP64 records, safe and unique names.
@@ -210,6 +212,7 @@ public/              The whole client: index.html, styles.css, js/, fonts/, vend
   js/mesh.js         Signaling client, WebRTC links, transfer protocol
   js/app.js          UI
   js/motion.js       Animation helpers (FLIP lists, enter/leave, springs)
+  js/device.js       What kind of device a chip is, and its glyph
   js/zip.js          ZIP writer for "Download as .zip"
   js/preview.js      What can be previewed, and the safe way to show it
   _headers           CSP and security headers

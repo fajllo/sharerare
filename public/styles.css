@@ -88,7 +88,7 @@ kbd {
 .reveal { animation: reveal 520ms var(--ease-out) both; animation-delay: calc(var(--i, 0) * 45ms); }
 .reveal:nth-child(1) { --i: 0; } .reveal:nth-child(2) { --i: 1; } .reveal:nth-child(3) { --i: 2; }
 .reveal:nth-child(4) { --i: 3; } .reveal:nth-child(5) { --i: 4; } .reveal:nth-child(6) { --i: 5; }
-@keyframes reveal { from { opacity: 0; transform: translateY(8px); filter: blur(5px); } }
+@keyframes reveal { from { opacity: 0; transform: translateY(var(--reveal-y, 8px)); filter: blur(var(--reveal-blur, 5px)); } }
 
 /* ---------- link light ---------- */
 .led {
@@ -295,8 +295,10 @@ button.from:hover { color: var(--ink); }
 #nearby-group:not(:has(.row)):not(.scoped) .group-head { display: none; }
 #nearby-group:not(:has(.row)):not(.scoped) .empty { margin: 0; padding-top: 0; border-top: 0; }
 #nearby-group:not(:has(.row)):not(.scoped):has(.empty[hidden]) { display: none; }
-.settled .group.reveal { animation: group-in var(--t-std) var(--ease-out); }
-@keyframes group-in { from { opacity: 0; } }
+/* After the first paint a section that shows up fades in, with no pour. It is
+   the same animation retimed: a new name would replay it on every section
+   already on the page, and the list would blink a second after load. */
+.settled .group.reveal { --reveal-y: 0px; --reveal-blur: 0px; animation-duration: var(--t-std); animation-delay: 0s; }
 .group-head .tell { align-items: center; gap: 8px; }
 
 /* ---------- tells ----------

@@ -1,0 +1,15 @@
+{
+  // Sharerare: static page + a tiny signaling Worker. No file ever passes through here.
+  "name": "sharerare",
+  "main": "worker/index.js",
+  "compatibility_date": "2026-11-01",
+  // Served at https://sharerare.fsdrlabs.tech. Wrangler creates the DNS record and certificate.
+  "routes": [{ "pattern": "sharerare.fsdrlabs.tech", "custom_domain": true }],
+  // Keep the workers.dev address working too (routes would otherwise switch it off).
+  "workers_dev": true,
+  "assets": { "directory": "./public", "binding": "ASSETS" },
+  "durable_objects": {
+    "bindings": [{ "name": "ROOMS", "class_name": "Room" }]
+  },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Room"] }]
+}

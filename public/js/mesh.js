@@ -1,0 +1,771 @@
+// Sharerare mesh: signaling + direct WebRTC links + the file transfer protocol.
+//
+// What goes where:
+//   Signaling server (Cloudflare): random peer ids, SDP, ICE candidates. Nothing else.
+//   Direct link (WebRTC, DTLS-encrypted): device names, file lists, file bytes.
+//
+// By default there is no STUN or TURN server. Without them a browser only
+// offers its local-network addresses, so a link can only form between devices
+// that can reach each other directly on the local network.
+//
+// Opt-in ("Allow links over the internet"): for devices paired by code, and
+// only when this device has the setting on, a STUN server tells the browser
+// its public address so two devices on different networks can still connect
+// directly. On the same network the local route still wins (it has the
+// highest priority). There is never a TURN relay: bytes never pass through a
+// server either way.
+
+const ICE_SERVERS = [];
+const STUN = [{ urls: 'stun:stun.cloudflare.com:3478' }];
+const CONNECT_TIMEOUT = 12_000;
+const RETRY_DELAYS = [3_000, 8_000, 20_000, 45_000];
+// Heartbeat on every live link. Some browsers (Safari on iOS) take minutes to
+// notice that the other side closed or vanished, so silence means gone.
+// Generous, because background tabs may only run timers once a minute.
+const HEARTBEAT_EVERY = 10_000;
+const HEARTBEAT_TIMEOUT = 75_000;
+const BUFFER_HIGH = 2 * 1024 * 1024;
+const BUFFER_LOW = 512 * 1024;
+const READ_BLOCK = 4 * 1024 * 1024;
+const COALESCE_BYTES = 32 * 1024 * 1024;
+const MAX_SHELF_ITEMS = 500;
+const MAX_TEXT = 20_000;
+
+const ID_ALPHABET = 'abcdefghijklmnopqrstuvwxyz0123456789';
+const CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+
+function randomFrom(alphabet, length) {
+  // Rejection sampling keeps the distribution uniform.
+  const out = [];
+  const limit = 256 - (256 % alphabet.length);
+  while (out.length < length) {
+    for (const b of crypto.getRandomValues(new Uint8Array(length * 2))) {
+      if (b < limit && out.length < length) out.push(alphabet[b % alphabet.length]);
+    }
+  }
+  return out.join('');
+}
+export const randomId = (length = 24) => randomFrom(ID_ALPHABET, length);
+export const randomCode = () => randomFrom(CODE_ALPHABET, 6);
+export const isCode = (s) => /^[A-HJ-NP-Z2-9]{6}$/.test(s);
+
+// Private, link-local, unique-local, loopback and mDNS addresses.
+function isLocalAddress(address) {
+  const a = String(address || '').toLowerCase().split('%')[0];
+  if (!a || a.endsWith('.local')) return true; // browsers hide local addresses behind mDNS names
+  if (/^\d+\.\d+\.\d+\.\d+$/.test(a)) {
+    const [x, y] = a.split('.').map(Number);
+    return x === 10 || x === 127 || (x === 192 && y === 168) || (x === 172 && y >= 16 && y <= 31) || (x === 169 && y === 254);
+  }
+  if (a.includes(':')) {
+    const first = parseInt(a.split(':')[0] || '0', 16);
+    return a === '::1' || (first & 0xfe00) === 0xfc00 || (first & 0xffc0) === 0xfe80;
+  }
+  return true;
+}
+
+const str = (v, max) => (typeof v === 'string' ? v.slice(0, max) : '');
+const num = (v) => (Number.isFinite(v) && v >= 0 ? v : 0);
+
+// A file's folder inside a shared folder ("Holiday/day 2"). Untrusted: only
+// plain segments survive, so it can never point outside where it is saved.
+export function cleanDir(dir) {
+  if (typeof dir !== 'string') return '';
+  return dir.split(/[\\/]+/)
+    .map((part) => part.replace(/[\u0000-\u001f\u007f]/g, '').trim().slice(0, 100))
+    .filter((part) => part && part !== '.' && part !== '..')
+    .slice(0, 16)
+    .join('/')
+    .slice(0, 300);
+}
+
+// Everything a peer tells us is untrusted input.
+function cleanShelf(items) {
+  if (!Array.isArray(items)) return [];
+  const seen = new Set();
+  const out = [];
+  for (const raw of items.slice(0, MAX_SHELF_ITEMS)) {
+    if (!raw || typeof raw !== 'object') continue;
+    const id = str(raw.id, 40);
+    if (!/^[a-z0-9]{8,40}$/.test(id) || seen.has(id)) continue;
+    seen.add(id);
+    const thumb = str(raw.thumb, 40_000);
+    out.push({
+      id,
+      name: str(raw.name, 255) || 'file',
+      dir: raw.kind === 'text' ? undefined : cleanDir(raw.dir) || undefined,
+      size: num(raw.size),
+      type: /^[\w.+-]+\/[\w.+-]+$/.test(raw.type) ? raw.type.slice(0, 100) : 'application/octet-stream',
+      kind: raw.kind === 'text' ? 'text' : 'file',
+      text: raw.kind === 'text' ? str(raw.text, MAX_TEXT) : undefined,
+      thumb: /^data:image\/(webp|png|jpeg);base64,[A-Za-z0-9+/=]+$/.test(thumb) ? thumb : undefined,
+      addedAt: num(raw.addedAt),
+    });
+  }
+  return out;
+}
+
+// What the signaling server says about the network it sees a socket on.
+function cleanNet(raw) {
+  if (!raw || typeof raw !== 'object' || !/^[A-Z2-9]{4}$/.test(raw.id)) return null;
+  return { id: raw.id, family: raw.family === 'IPv4' || raw.family === 'IPv6' ? raw.family : null, via: str(raw.via, 60) || null };
+}
+
+// One WebSocket to one signaling room, with automatic reconnect.
+class Signal {
+  constructor(origin, room, peerId, { onMessage, onState }) {
+    this.origin = origin;
+    this.room = room;
+    this.peerId = peerId;
+    this.onMessage = onMessage;
+    this.onState = onState;
+    this.open = false;
+    this.closed = false;
+    this.attempts = 0;
+    this.net = null; // the network the server sees this socket on
+    this.connect();
+  }
+
+  // Drop the socket and let the normal reconnect open a fresh one.
+  redial() {
+    if (!this.closed && this.ws?.readyState === 1) this.ws.close();
+  }
+
+  connect() {
+    if (this.closed) return;
+    const { protocol, host } = new URL(this.origin);
+    const scheme = protocol === 'https:' ? 'wss' : 'ws';
+    const query = `peer=${this.peerId}${this.room ? `&room=${this.room}` : ''}`;
+    const ws = (this.ws = new WebSocket(`${scheme}://${host}/ws?${query}`));
+    ws.onopen = () => {
+      this.open = true;
+      this.attempts = 0;
+      this.ping = setInterval(() => ws.readyState === 1 && ws.send('ping'), 25_000);
+      this.onState(this);
+    };
+    ws.onmessage = (e) => {
+      if (e.data === 'pong') return;
+      let msg;
+      try { msg = JSON.parse(e.data); } catch { return; }
+      this.onMessage(this, msg);
+    };
+    ws.onclose = () => {
+      clearInterval(this.ping);
+      const wasOpen = this.open;
+      this.open = false;
+      if (wasOpen || this.attempts === 0) this.onState(this);
+      if (this.closed) return;
+      const delay = Math.min(15_000, 700 * 2 ** this.attempts++) * (0.8 + Math.random() * 0.4);
+      this.timer = setTimeout(() => this.connect(), delay);
+    };
+    ws.onerror = () => {};
+  }
+
+  send(message) {
+    if (this.ws?.readyState === 1) this.ws.send(JSON.stringify(message));
+  }
+
+  close() {
+    this.closed = true;
+    clearTimeout(this.timer);
+    clearInterval(this.ping);
+    try { this.ws?.close(); } catch {}
+  }
+}
+
+export class Mesh extends EventTarget {
+  // getHello(): { name, device }      what we tell peers about ourselves
+  // getShelf(): [{ id, name, ... }]    metadata of what we're sharing
+  // getBlob(id): Blob | null           the bytes behind a shelf item
+  // origin: the site to signal through. Defaults to the page's own; the
+  // command-line client (cli/) passes it, since it has no page.
+  constructor({ getHello, getShelf, getBlob, origin = location.origin }) {
+    super();
+    this.origin = origin;
+    this.id = randomId();
+    this.getHello = getHello;
+    this.getShelf = getShelf;
+    this.getBlob = getBlob;
+    this.net = null;   // { id, family, via }: the network the signaling server sees us on
+    this.split = null; // [net, net, ...] when our sockets are seen on different networks
+    this.netRedials = 0;
+    this.wan = false; // allow internet links with paired devices (see top of file)
+    this.heartbeat = { every: HEARTBEAT_EVERY, timeout: HEARTBEAT_TIMEOUT };
+    this.beat = setInterval(() => this.checkLinks(), 1_000);
+    this.peers = new Map();
+    this.signals = new Map();
+    this.downloads = new Map(); // `${peerId}:${itemId}` -> download
+    this.uploads = new Set();
+    if (typeof addEventListener === 'function') addEventListener('pagehide', () => this.broadcast({ t: 'bye' }));
+  }
+
+  emit(type, detail) {
+    this.dispatchEvent(new CustomEvent(type, { detail }));
+  }
+
+  // ---------- rooms ----------
+
+  // rooms: array of '' (this network) and/or pairing codes.
+  setRooms(rooms) {
+    const wanted = new Set(rooms);
+    for (const [room, signal] of this.signals) {
+      if (wanted.has(room)) continue;
+      signal.close();
+      this.signals.delete(room);
+      for (const peer of [...this.peers.values()]) {
+        if (!peer.rooms.delete(room)) continue;
+        // We chose to leave this room (hiding, unpairing): drop peers we only
+        // knew through it, and tell them, so they drop us too.
+        if (peer.rooms.size === 0) this.removePeer(peer, { farewell: true });
+      }
+    }
+    for (const room of wanted) {
+      if (this.signals.has(room)) continue;
+      this.signals.set(room, new Signal(this.origin, room, this.id, {
+        onMessage: (signal, msg) => this.onSignalMessage(signal, msg),
+        onState: () => this.emit('signal'),
+      }));
+    }
+    this.emit('signal');
+  }
+
+  get online() {
+    return [...this.signals.values()].some((s) => s.open);
+  }
+
+  onSignalMessage(signal, msg) {
+    const room = signal.room;
+    if (msg.t === 'peers' && Array.isArray(msg.peers)) {
+      signal.net = cleanNet(msg.net);
+      signal.listed = true; // the room has told us who is in it
+      this.reviewNet();
+      const present = new Set(msg.peers);
+      for (const peer of [...this.peers.values()]) {
+        if (peer.rooms.has(room) && !present.has(peer.id)) this.roomLeave(peer, room);
+      }
+      for (const id of present) this.roomJoin(id, room);
+    } else if (msg.t === 'join') {
+      this.roomJoin(msg.peer, room);
+    } else if (msg.t === 'leave') {
+      const peer = this.peers.get(msg.peer);
+      if (peer) this.roomLeave(peer, room);
+    } else if (msg.t === 'signal') {
+      const peer = this.roomJoin(msg.from, room);
+      if (peer && msg.data) this.onRtcSignal(peer, msg.data).catch(() => {});
+    }
+  }
+
+  // Each room has its own socket, and a phone may send one over Wi-Fi and
+  // another over mobile data (seen in practice when Wi-Fi DNS hiccups). The
+  // network room's socket decides who finds us, so if it disagrees with the
+  // others, redial it a couple of times to give it a chance to take the same
+  // route. If it still disagrees, `split` lets the UI say so.
+  reviewNet() {
+    const home = this.signals.get('');
+    const seen = [...this.signals.values()].map((s) => s.net).filter(Boolean);
+    const net = home?.net ?? seen[0] ?? null;
+    const others = [...new Map(seen.filter((n) => net && n.id !== net.id).map((n) => [n.id, n])).values()];
+    if (!others.length) this.netRedials = 0;
+    else if (home?.net && this.netRedials < 2) {
+      this.netRedials++;
+      clearTimeout(this.netTimer);
+      this.netTimer = setTimeout(() => home.redial(), 1_200);
+    }
+    const split = others.length && this.netRedials >= 2 ? [net, ...others] : null;
+    const changed = this.net?.id !== net?.id || (this.split?.length ?? 0) !== (split?.length ?? 0);
+    this.net = net;
+    this.split = split;
+    if (changed) {
+      this.broadcast(this.helloMessage());
+      this.emit('signal');
+    }
+  }
+
+  helloMessage() {
+    return { t: 'hello', ...this.getHello(), net: this.net?.id };
+  }
+
+  roomJoin(id, room) {
+    if (typeof id !== 'string' || id === this.id) return null;
+    let peer = this.peers.get(id);
+    if (!peer) {
+      peer = {
+        id,
+        rooms: new Set([room]),
+        initiator: this.id < id, // deterministic: exactly one side makes the offer
+        state: 'connecting',
+        hello: null,
+        shelf: [],
+        pc: null,
+        ctrl: null,
+        sid: null,
+        queued: [],
+        retry: 0,
+        rx: 0,
+        tx: 0,
+        since: Date.now(),
+      };
+      this.peers.set(id, peer);
+      this.emit('peers');
+      if (peer.initiator) this.connect(peer);
+      else this.armTimeout(peer);
+    } else {
+      peer.rooms.add(room);
+      if (peer.state === 'unreachable' && peer.initiator) this.connect(peer);
+    }
+    return peer;
+  }
+
+  roomLeave(peer, room) {
+    peer.rooms.delete(room);
+    // A live direct link outlives the signaling socket (e.g. the internet
+    // dropped but the LAN is fine). Only forget peers we can't talk to.
+    if (peer.rooms.size === 0 && peer.state !== 'connected') this.removePeer(peer);
+  }
+
+  signalTo(peer, data) {
+    for (const room of peer.rooms) {
+      const signal = this.signals.get(room);
+      if (signal?.open) return signal.send({ t: 'signal', to: peer.id, data });
+    }
+  }
+
+  // ---------- WebRTC link ----------
+
+  iceServersFor(peer) {
+    return this.wan && this.paired(peer) ? STUN : ICE_SERVERS;
+  }
+
+  setWan(on) {
+    if (this.wan === on) return;
+    this.wan = on;
+    for (const peer of this.peers.values()) {
+      if (!this.paired(peer)) continue;
+      if (on && peer.state !== 'connected') {
+        // Try again now that an internet route is allowed.
+        peer.retry = 0;
+        if (peer.initiator) this.connect(peer);
+        else this.signalTo(peer, { poke: true });
+      } else if (!on && peer.route === 'internet') this.linkLost(peer);
+    }
+  }
+
+  // Which way the bytes go: 'lan' or 'internet'. Shown on the device chip.
+  async detectRoute(peer) {
+    const pc = peer.pc;
+    let route = null;
+    try {
+      const stats = await pc.getStats();
+      let pair = null;
+      stats.forEach((s) => { if (s.type === 'transport' && s.selectedCandidatePairId) pair = stats.get(s.selectedCandidatePairId); });
+      if (!pair) stats.forEach((s) => { if (s.type === 'candidate-pair' && s.nominated && s.state === 'succeeded') pair = s; });
+      if (pair) {
+        const ends = [stats.get(pair.localCandidateId), stats.get(pair.remoteCandidateId)].filter(Boolean);
+        const wan = ends.some((c) => c.candidateType === 'srflx' || c.candidateType === 'relay' || !isLocalAddress(c.address ?? c.ip));
+        route = wan ? 'internet' : 'lan';
+      }
+    } catch {}
+    if (peer.pc !== pc) return;
+    peer.route = route;
+    this.emit('peers');
+  }
+
+  newPc(peer, sid) {
+    this.closePc(peer);
+    const pc = (peer.pc = new RTCPeerConnection({ iceServers: this.iceServersFor(peer) }));
+    peer.sid = sid;
+    peer.queued = [];
+    pc.onicecandidate = (e) => {
+      if (e.candidate && peer.pc === pc) this.signalTo(peer, { candidate: e.candidate.toJSON(), sid });
+    };
+    pc.onconnectionstatechange = () => {
+      if (peer.pc !== pc) return;
+      const s = pc.connectionState;
+      if (s === 'failed') this.linkLost(peer);
+      else if (s === 'disconnected') {
+        // Often recovers by itself (Wi-Fi roam, sleep). Give it a moment.
+        clearTimeout(peer.graceTimer);
+        peer.graceTimer = setTimeout(() => {
+          if (peer.pc === pc && pc.connectionState !== 'connected') this.linkLost(peer);
+        }, 6_000);
+      } else if (s === 'connected') clearTimeout(peer.graceTimer);
+    };
+    pc.ondatachannel = (e) => {
+      if (peer.pc !== pc) return;
+      if (e.channel.label === 'ctrl') this.setupCtrl(peer, e.channel);
+      else this.serveFile(peer, e.channel);
+    };
+    return pc;
+  }
+
+  closePc(peer) {
+    clearTimeout(peer.connectTimer);
+    clearTimeout(peer.graceTimer);
+    const pc = peer.pc;
+    peer.pc = null;
+    peer.ctrl = null;
+    if (pc) {
+      pc.onicecandidate = pc.onconnectionstatechange = pc.ondatachannel = null;
+      try { pc.close(); } catch {}
+    }
+  }
+
+  armTimeout(peer) {
+    clearTimeout(peer.connectTimer);
+    peer.connectTimer = setTimeout(() => {
+      if (peer.state === 'connecting') this.linkLost(peer);
+    }, CONNECT_TIMEOUT);
+  }
+
+  async connect(peer) {
+    clearTimeout(peer.retryTimer);
+    const sid = randomId(8);
+    const pc = this.newPc(peer, sid);
+    this.setState(peer, 'connecting');
+    this.armTimeout(peer);
+    this.setupCtrl(peer, pc.createDataChannel('ctrl'));
+    try {
+      await pc.setLocalDescription(await pc.createOffer());
+      if (peer.pc === pc) this.signalTo(peer, { sdp: pc.localDescription.toJSON(), sid });
+    } catch {
+      if (peer.pc === pc) this.linkLost(peer);
+    }
+  }
+
+  async onRtcSignal(peer, data) {
+    if (data.poke) {
+      // The other side lost the link and asks us (the initiator) to redial.
+      if (peer.initiator && peer.pc?.connectionState !== 'connected' && peer.state !== 'connecting') this.connect(peer);
+      return;
+    }
+    if (data.sdp?.type === 'offer') {
+      if (peer.initiator) return; // never happens with honest peers
+      const pc = this.newPc(peer, data.sid);
+      this.setState(peer, 'connecting');
+      this.armTimeout(peer);
+      await pc.setRemoteDescription(data.sdp);
+      await pc.setLocalDescription(await pc.createAnswer());
+      if (peer.pc !== pc) return;
+      this.signalTo(peer, { sdp: pc.localDescription.toJSON(), sid: data.sid });
+      await this.flushCandidates(peer);
+    } else if (data.sdp?.type === 'answer') {
+      if (data.sid !== peer.sid || peer.pc?.signalingState !== 'have-local-offer') return;
+      await peer.pc.setRemoteDescription(data.sdp);
+      await this.flushCandidates(peer);
+    } else if (data.candidate) {
+      if (data.sid !== peer.sid || !peer.pc) {
+        // May belong to an offer that is still in flight.
+        if (!peer.initiator) (peer.early ??= []).push(data);
+        return;
+      }
+      if (peer.pc.remoteDescription) await peer.pc.addIceCandidate(data.candidate).catch(() => {});
+      else peer.queued.push(data.candidate);
+    }
+  }
+
+  async flushCandidates(peer) {
+    const early = (peer.early || []).filter((d) => d.sid === peer.sid).map((d) => d.candidate);
+    peer.early = [];
+    const list = [...early, ...peer.queued];
+    peer.queued = [];
+    for (const c of list) await peer.pc?.addIceCandidate(c).catch(() => {});
+  }
+
+  setupCtrl(peer, channel) {
+    const pc = peer.pc;
+    peer.ctrl = channel;
+    channel.onopen = () => {
+      if (peer.pc !== pc) return;
+      clearTimeout(peer.connectTimer);
+      peer.retry = 0;
+      peer.linked = true; // has had a working direct link at least once
+      peer.heard = Date.now();
+      peer.beatSent = Date.now();
+      this.send(peer, this.helloMessage());
+      this.send(peer, { t: 'shelf', items: this.getShelf() });
+      this.setState(peer, 'connected');
+      this.detectRoute(peer);
+    };
+    channel.onmessage = (e) => {
+      if (peer.pc !== pc || typeof e.data !== 'string') return;
+      peer.heard = Date.now();
+      let msg;
+      try { msg = JSON.parse(e.data); } catch { return; }
+      if (msg.t === 'hb') return;
+      if (msg.t === 'hello') {
+        peer.hello = {
+          name: str(msg.name, 40) || 'Unnamed device',
+          device: str(msg.device, 20),
+          net: /^[A-Z2-9]{4}$/.test(msg.net) ? msg.net : null,
+        };
+        this.emit('peers');
+      } else if (msg.t === 'shelf') {
+        peer.shelf = cleanShelf(msg.items);
+        peer.synced = true; // we have this peer's list at least once
+        this.emit('shelf');
+      } else if (msg.t === 'bye') {
+        this.removePeer(peer);
+      } else if (msg.t === 'saved' && typeof msg.id === 'string') {
+        // The other device saved something it had only previewed.
+        this.emit('saved', { peerId: peer.id, itemId: msg.id.slice(0, 40) });
+      }
+    };
+    channel.onclose = () => {
+      if (peer.pc === pc && this.peers.has(peer.id)) this.linkLost(peer);
+    };
+  }
+
+  send(peer, message) {
+    if (peer.ctrl?.readyState === 'open') {
+      try { peer.ctrl.send(JSON.stringify(message)); } catch {}
+    }
+  }
+
+  broadcast(message) {
+    for (const peer of this.peers.values()) this.send(peer, message);
+  }
+
+  // Call whenever our own shelf or name changes.
+  announce() {
+    this.broadcast(this.helloMessage());
+    this.broadcast({ t: 'shelf', items: this.getShelf() });
+  }
+
+  // Runs every second: send heartbeats, and give up on links that went quiet.
+  checkLinks() {
+    const now = Date.now();
+    for (const peer of [...this.peers.values()]) {
+      if (peer.state !== 'connected' || !peer.heard) continue;
+      if (now - peer.heard > this.heartbeat.timeout) { this.linkLost(peer); continue; }
+      if (now - (peer.beatSent || 0) >= this.heartbeat.every) {
+        peer.beatSent = now;
+        this.send(peer, { t: 'hb' });
+      }
+    }
+  }
+
+  setState(peer, state) {
+    if (peer.state === state) return;
+    const was = peer.state;
+    peer.state = state;
+    this.emit('peers', { peer, was });
+  }
+
+  linkLost(peer) {
+    this.closePc(peer);
+    this.failTransfers(peer.id);
+    if (peer.rooms.size === 0) return this.removePeer(peer);
+    peer.shelf = [];
+    this.setState(peer, 'unreachable');
+    this.emit('shelf');
+    // Someone who only shares our public address and has never linked is most
+    // likely on another network behind the same address (a mobile carrier
+    // puts many phones behind one). Stop dialing after a few tries; a fresh
+    // "join" from them starts over.
+    if (!peer.linked && !this.paired(peer) && peer.retry >= RETRY_DELAYS.length) return;
+    const delay = RETRY_DELAYS[Math.min(peer.retry++, RETRY_DELAYS.length - 1)];
+    clearTimeout(peer.retryTimer);
+    peer.retryTimer = setTimeout(() => {
+      if (!this.peers.has(peer.id) || peer.state === 'connected') return;
+      if (peer.initiator) this.connect(peer);
+      else this.signalTo(peer, { poke: true });
+    }, delay);
+  }
+
+  // Known through a pairing code, not only through the shared network.
+  paired(peer) {
+    return [...peer.rooms].some((room) => room !== '');
+  }
+
+  removePeer(peer, { farewell = false } = {}) {
+    if (!this.peers.delete(peer.id)) return;
+    clearTimeout(peer.retryTimer);
+    if (farewell && peer.ctrl?.readyState === 'open') {
+      // Say goodbye, give it a moment to leave, then close.
+      this.send(peer, { t: 'bye' });
+      setTimeout(() => this.closePc(peer), 300);
+    } else this.closePc(peer);
+    this.failTransfers(peer.id);
+    this.emit('peers', { peer, removed: true });
+    this.emit('shelf');
+  }
+
+  failTransfers(peerId) {
+    for (const d of this.downloads.values()) {
+      if (d.peerId === peerId && (d.state === 'starting' || d.state === 'active')) this.endDownload(d, 'error', 'The other device disconnected');
+    }
+    for (const u of [...this.uploads]) {
+      if (u.peerId === peerId) this.endUpload(u);
+    }
+  }
+
+  // ---------- receiving a file ----------
+
+  // sink: optional { write(ArrayBuffer), close(), abort() }. With a sink the
+  // bytes go straight to it (the command-line client writes to disk) instead
+  // of being collected into a Blob.
+  // Tell the sender that a file we fetched for a preview was saved after all.
+  tellSaved(peerId, itemId) {
+    const peer = this.peers.get(peerId);
+    if (peer) this.send(peer, { t: 'saved', id: itemId });
+  }
+
+  download(peerId, item, { sink = null, preview = false } = {}) {
+    const peer = this.peers.get(peerId);
+    const key = `${peerId}:${item.id}`;
+    const existing = this.downloads.get(key);
+    if (existing && (existing.state === 'starting' || existing.state === 'active')) return existing;
+    if (!peer?.pc || peer.state !== 'connected') return null;
+
+    const d = {
+      key, peerId, itemId: item.id, name: item.name, type: item.type,
+      size: item.size, received: 0, state: 'starting', error: null, blob: null,
+      startedAt: performance.now(), speed: 0, parts: [], loose: [], looseBytes: 0, channel: null, sink,
+      preview, asPreview: preview, // asPreview never changes: it says how the bytes were asked for
+    };
+    this.downloads.set(key, d);
+    const channel = (d.channel = peer.pc.createDataChannel(`file:${randomId(8)}`));
+    channel.binaryType = 'arraybuffer';
+    channel.onopen = () => channel.send(JSON.stringify(preview ? { get: item.id, preview: true } : { get: item.id }));
+    channel.onmessage = (e) => {
+      if (d.state !== 'starting' && d.state !== 'active') return;
+      if (typeof e.data === 'string') {
+        let msg;
+        try { msg = JSON.parse(e.data); } catch { return; }
+        if (msg.err) return this.endDownload(d, 'error', 'No longer shared');
+        if (Number.isFinite(msg.size)) {
+          d.size = msg.size;
+          d.state = 'active';
+          d.startedAt = performance.now();
+          if (d.size === 0) return this.finishDownload(d);
+          this.emit('transfer', d);
+        }
+        return;
+      }
+      const bytes = e.data.byteLength;
+      d.received += bytes;
+      peer.rx += bytes;
+      if (d.received > d.size) return this.endDownload(d, 'error', 'Transfer was corrupted');
+      if (d.sink) {
+        try { d.sink.write(e.data); } catch { return this.endDownload(d, 'error', 'Could not write the file'); }
+      } else {
+        d.loose.push(e.data);
+        d.looseBytes += bytes;
+        // Fold chunks into a Blob now and then so the browser can move them
+        // off the JS heap (Chrome spills large blobs to disk).
+        if (d.looseBytes >= COALESCE_BYTES) this.coalesce(d);
+      }
+      const elapsed = (performance.now() - d.startedAt) / 1000;
+      d.speed = elapsed > 0.25 ? d.received / elapsed : 0;
+      if (d.received === d.size) this.finishDownload(d);
+      else this.emit('progress', d);
+    };
+    channel.onclose = () => {
+      if (d.state === 'starting' || d.state === 'active') this.endDownload(d, 'error', 'Connection lost');
+    };
+    this.emit('transfer', d);
+    return d;
+  }
+
+  coalesce(d) {
+    if (!d.loose.length) return;
+    d.parts.push(new Blob(d.loose));
+    d.loose = [];
+    d.looseBytes = 0;
+  }
+
+  finishDownload(d) {
+    if (d.sink) {
+      try { d.sink.close(); } catch { return this.endDownload(d, 'error', 'Could not write the file'); }
+    } else {
+      this.coalesce(d);
+      d.blob = new Blob(d.parts, { type: d.type });
+      d.parts = [];
+    }
+    try { d.channel.send(JSON.stringify({ done: true })); } catch {}
+    this.endDownload(d, 'done');
+  }
+
+  endDownload(d, state, error = null) {
+    d.state = state;
+    d.error = error;
+    if (state !== 'done') {
+      d.parts = []; d.loose = []; d.blob = null;
+      try { d.sink?.abort(); } catch {}
+    }
+    const channel = d.channel;
+    // Let the 'done' message flush before closing.
+    setTimeout(() => { try { channel?.close(); } catch {} }, state === 'done' ? 500 : 0);
+    this.emit('transfer', d);
+  }
+
+  cancelDownload(key) {
+    const d = this.downloads.get(key);
+    if (d && (d.state === 'starting' || d.state === 'active')) this.endDownload(d, 'cancelled');
+  }
+
+  forgetDownload(key) {
+    this.cancelDownload(key);
+    this.downloads.delete(key);
+  }
+
+  // ---------- sending a file ----------
+
+  serveFile(peer, channel) {
+    channel.binaryType = 'arraybuffer';
+    let upload = null;
+    channel.onmessage = (e) => {
+      if (typeof e.data !== 'string') return;
+      let msg;
+      try { msg = JSON.parse(e.data); } catch { return; }
+      if (msg.done) {
+        if (upload) { upload.sent = upload.size; upload.done = true; this.endUpload(upload); }
+        try { channel.close(); } catch {}
+        return;
+      }
+      if (typeof msg.get !== 'string' || upload) return;
+      const blob = this.getBlob(msg.get);
+      if (!blob) {
+        channel.send(JSON.stringify({ err: 'gone' }));
+        return;
+      }
+      upload = { peerId: peer.id, itemId: msg.get, size: blob.size, sent: 0, channel, preview: msg.preview === true, done: false };
+      this.uploads.add(upload);
+      channel.send(JSON.stringify({ size: blob.size }));
+      this.emit('upload', upload);
+      this.pump(peer, upload, blob).catch(() => this.endUpload(upload));
+    };
+    channel.onclose = () => upload && this.endUpload(upload);
+  }
+
+  async pump(peer, upload, blob) {
+    const channel = upload.channel;
+    const max = peer.pc?.sctp?.maxMessageSize || 65_536;
+    const chunk = Math.max(16_384, Math.min(max, 256 * 1024));
+    channel.bufferedAmountLowThreshold = BUFFER_LOW;
+    for (let offset = 0; offset < blob.size; offset += READ_BLOCK) {
+      const block = await blob.slice(offset, offset + READ_BLOCK).arrayBuffer();
+      for (let i = 0; i < block.byteLength; i += chunk) {
+        if (channel.readyState !== 'open') return;
+        if (channel.bufferedAmount > BUFFER_HIGH) {
+          await new Promise((resolve, reject) => {
+            const done = () => { channel.removeEventListener('close', fail); resolve(); };
+            const fail = () => { channel.removeEventListener('bufferedamountlow', done); reject(new Error('closed')); };
+            channel.addEventListener('bufferedamountlow', done, { once: true });
+            channel.addEventListener('close', fail, { once: true });
+          });
+        }
+        const piece = new Uint8Array(block, i, Math.min(chunk, block.byteLength - i));
+        channel.send(piece);
+        upload.sent += piece.byteLength;
+        peer.tx += piece.byteLength;
+      }
+      this.emit('upload', upload);
+    }
+  }
+
+  endUpload(upload) {
+    if (!this.uploads.delete(upload)) return;
+    this.emit('upload', upload);
+  }
+}

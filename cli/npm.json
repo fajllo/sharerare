@@ -1,0 +1,39 @@
+{
+  "name": "sharerare",
+  "version": "0.1.2",
+  "description": "Send files between devices on the same network, from the terminal. Direct, device to device: the files never touch a server. Works with the Sharerare web app.",
+  "keywords": [
+    "file-sharing",
+    "p2p",
+    "webrtc",
+    "lan",
+    "airdrop",
+    "cli",
+    "transfer"
+  ],
+  "homepage": "https://sharerare.fsdrlabs.tech",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/fajllo/sharerare.git"
+  },
+  "bugs": {
+    "url": "https://github.com/fajllo/sharerare/issues"
+  },
+  "license": "MIT",
+  "type": "module",
+  "bin": {
+    "sharerare": "cli/sharerare.js"
+  },
+  "files": [
+    "cli/sharerare.js",
+    "cli/lan.js",
+    "cli/picker.js",
+    "public/js/mesh.js",
+    "public/js/zip.js",
+    "public/vendor/uqr.js",
+    "third-party/"
+  ],
+  "engines": {
+    "node": ">=22"
+  }
+}

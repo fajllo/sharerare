@@ -1,0 +1,120 @@
+# DESIGN.md — Sharerare
+
+> Someone with a file on one device and a need for it on another, right now, should feel quick and sure, so Sharerare behaves like a small piece of network gear: quiet graphite, and link lights that tell the truth.
+
+## Assumed — please correct
+
+These calls were made without a full interview, from "more refined, Linear-style, with refined animations; the old UI was over-designed".
+
+- Dark only. No light theme yet.
+- English UI copy.
+- The principle taken from Linear is speed as a feeling: dense but calm, keyboard-first, restraint with colour, short snap springs. Its look (indigo accent, logo, layout) is not copied.
+- Colour means link state and nothing else. There is no brand hue.
+- No command palette. Single-key shortcuts cover the few actions there are.
+
+## 1. People & moment
+
+- Primary user: one person with two or three of their own devices, or two people at the same desk.
+- Context: opened for 30 seconds to move one thing, several times a week. Desktop and phone equally.
+- The one job: a file dropped here is on the other device in two actions (drop, then Download).
+- The riskiest moment: the other device doesn't appear. Protected by an empty state that says what to do, a pairing code and QR one key away (`I`), and a plain-words hint when a device is found but can't be reached.
+
+## 2. Personality
+
+- Feels: quick, sure, unbothered.
+- Is like: the front panel of a good network switch. Nothing decorative, and the lights mean something.
+- Never: playful, promotional, or chatty. No hero headline, no illustrations.
+- Voice: short declarative sentences that say what is true and what to do next.
+  - Button: "Download", "Pair a device", "Copy link"
+  - Error: "Can't reach Office iMac directly. Check that both devices are on the same Wi‑Fi (guest networks often block this). Retrying."
+  - Empty: "No devices nearby yet. Open Sharerare on another device on the same Wi‑Fi and it appears here by itself."
+
+## 3. Visual system
+
+### Colour
+
+| Token | Value | Use |
+|---|---|---|
+| `--bg` | `#08090a` | page |
+| `--raise` / `--raise-2` | `#0e0f11` / `#15161a` | composer, chips / popover, toasts |
+| `--ink` | `#f3f4f5` | names, primary text |
+| `--ink-2` / `--ink-3` / `--ink-4` | `#c5c8ce` / `#8c9199` / `#686c75` | body / secondary / tertiary and glyphs |
+| `--line` / `--line-2` | white 7% / 12% | hairlines / raised borders |
+| `--led` | `#46e08f` | a live direct link, bytes moving, "Saved", switch on |
+| `--amber` | `#f0b648` | linking in progress |
+| `--red` | `#f0646a` | can't reach, failed |
+
+Rules:
+- Green, amber and red appear only as link state. They are never decoration. One exception, asked for after a phone test: "Download all / .zip" is tinted green (outline, text, 8% fill), because a grey outline button got lost on a small screen. Green there still means "bytes will move over the link". Nothing else gets the tint.
+- Link lights live on device chips and the wordmark only. File rows carry no dots.
+- One bright (white) button on screen at a time: the action of the row under the pointer or focus. Everything else is a quiet outline. The green "Download all / .zip" pair in the Nearby header is tinted, never filled.
+
+### Type
+
+- Inter Variable, self-hosted (latin + latin-ext for Polish). Base 13px/1.5, tracking −0.006em. Weights 400 body, 510 names and buttons, 590 wordmark and popover title.
+- Numbers, sizes, speeds, counts and the pairing code use the system monospace with tabular figures, so they don't jitter as they change.
+
+### Space, shape, depth
+
+- One 736px column. 4px spacing scale. Rows are 46px with hairline separators, not cards.
+- Radius: 6–7px controls, 10px composer, 12px popover, full-round device chips.
+- Depth only where something floats: the popover and toasts get a shadow. Nothing else does.
+- One soft top glow on the page. No textures, no gradients on surfaces.
+
+## 4. Motion
+
+- Character: **snap**. Tool-like, crisp, about 3% overshoot.
+- Spring: `--spring`, a `linear()` curve for stiffness 520, damping 34, settling in 360ms. Falls back to `cubic-bezier(.22, 1, .36, 1)`.
+- Durations: micro 120ms (press, hover), standard 220ms, large 380ms (things that travel).
+- Enter: 6px rise from a 4px blur, 340ms, batches staggered 28ms. Exit: 150ms fade, always faster than enter.
+- Lists use FLIP: when a row arrives or leaves, its neighbours slide to their new place. A second change mid-flight retargets.
+- Only `transform`, `opacity` and (briefly) `filter` are animated.
+- Reduced motion: every movement becomes a short fade. Link lights stop blinking and hold a steady dimmed amber.
+- Never animate: text being read, the layout of a row during a transfer (the meta column has a fixed width for this).
+
+## 5. Interaction rules
+
+- Press: scale 0.97 over 120ms, on pointer down.
+- Hover: row background white 4%. Focus-visible: 1.5px white ring on controls, a 2px left bar on rows.
+- Destructive: removing your own item is instant with a 6-second "Undo" toast. No confirm dialogs.
+- Progress: a hairline along the bottom of the row plus percent and speed in the meta column. No spinners.
+- Errors: inline next to the cause. A shake only on the pairing-code field.
+- The filter field always has a hairline frame and a raised fill, so it reads as a field next to the tinted button (it vanished on phones when it only had a frame on focus).
+- Device chips are filters: clicking one narrows Nearby to that device (clicking its name on a row does the same), and "Download all" then reads "Download all from <device>". It always acts on what the list shows. While a batch waits, the same button reads "Cancel N queued".
+- "Download all" and ".zip" are one segmented control. While a .zip is being built it reads "Zipping 3 of 9 | Cancel". On phones the label never names the device (the picked chip already does).
+- Preview is a full-window viewer on the page background: a 52px bar (name, size and device, `n / N`, ‹ ›, Save, ×) and the content centred below it. While a file arrives, the bar's bottom hairline is the wire. Images fit the window; a click toggles actual size. `Space` opens and closes it from a row, like Quick Look. Save is the one bright button in the viewer.
+- Rows that can be previewed have a labelled "Preview" button next to Download (on phones, a 34px framed eye button), and the thumbnail and name open the preview too. A bare eye icon was too small to notice.
+- The pairing panel has a close button. On phones it is a bottom sheet that never covers the top 96px (dimmed, tap to close) and scrolls inside.
+- The pairing panel says who is paired, right under "Visible on this network", with "Unpair all", because hiding does not undo a pairing and that surprised people.
+- Activity is the last group: 36px rows, time (mono), a direction arrow (green when it left this device), one sentence, size. Twelve shown, "Show all" for the rest.
+- Keyboard: `O` choose files, `⌘V` paste, `I` pair, `/` filter, `↑` `↓` move between rows, `↵` run the row's action, `Space` preview, `←` `→` step through previews, `⌫` stop sharing, `Esc` close.
+- Closing the tab while others are linked and you're sharing asks for confirmation, because it takes your files offline.
+
+## 6. Key flows
+
+### Share and fetch
+1. Open on two devices on the same network. Each shows the other as a chip: amber blinking while linking, steady green when the direct link is up. A beam sweeps the divider once.
+2. Drop files anywhere. A viewfinder frame closes on the window and names who will see them. Rows pour into "Shared by you".
+3. On the other device the rows appear under "Nearby". Download fills a hairline along the row; both devices' link lights flicker with the real throughput.
+4. Done: the row flashes once, a check draws itself, the file is saved. "Save again" stays for two minutes.
+
+Failure path: if the sender leaves, its rows leave too and the download reports "The other device disconnected". Retry is the row's action.
+
+### Pair by code
+`I` opens the popover from the button's corner. The six-character code settles in letter by letter. Scan the QR or type the code on the other device. Bad codes explain themselves ("That's this device's own code. Enter it on the other device.").
+
+## 7. Signature details
+
+1. **Link lights that tell the truth.** The dot on a device chip is driven by the actual connection state, and it flickers only when bytes are actually moving on that link, sampled ten times a second.
+2. **The wire.** Progress is a hairline on the row's own bottom border, with a brighter head. It reads as signal on a line, not as a progress bar.
+3. **The viewfinder.** Dragging a file over the window brings four corner brackets in from the centre with the snap spring.
+4. **The code settles.** The pairing code resolves character by character when the popover opens.
+5. The logo is the link: two dots and the line between them (`public/icon.svg`). In the top bar it is live: the right dot is the summary light (green if anything is linked, amber while linking or offline, dim when alone), and the left dot and line brighten when linked.
+
+## 8. Don'ts
+
+- No colour that isn't link state.
+- No second bright button in view.
+- No dots, badges or icons on rows that repeat what the device strip already says.
+- No bounce on errors or on the unreachable state.
+- No marketing copy. The only promise on the page is the footer: "Direct, device to device. Nothing is uploaded."

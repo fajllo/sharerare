@@ -11,6 +11,7 @@ These calls were made without a full interview, from "more refined, Linear-style
 - The principle taken from Linear is speed as a feeling: dense but calm, keyboard-first, restraint with colour, short snap springs. Its look (indigo accent, logo, layout) is not copied.
 - Colour means link state and nothing else. There is no brand hue.
 - No command palette. Single-key shortcuts cover the few actions there are.
+- Asked for later (28 Nov 2026): "fancy" animation when devices appear and disappear, different per kind of device. Read as: the device strip is where the product is alive, so it may do more than a row does, but it stays gear, not a cartoon. Each motion is something that device really does (a lid opens, a phone is picked up, a prompt blinks), it plays once, and it is over in about half a second.
 
 ## 1. People & moment
 
@@ -47,6 +48,7 @@ These calls were made without a full interview, from "more refined, Linear-style
 Rules:
 - Green, amber and red appear only as link state. They are never decoration. One exception, asked for after a phone test: "Download all / .zip" is tinted green (outline, text, 8% fill), because a grey outline button got lost on a small screen. Green there still means "bytes will move over the link". Nothing else gets the tint.
 - Link lights live on device chips and the wordmark only. File rows carry no dots.
+- A device chip also carries a 14px line glyph for the kind of device: phone, tablet, computer, terminal, or a plain square when it doesn't say. It is drawn in the chip's text colour (never a state colour), so it dims with the chip when the device can't be reached. The kind comes from the device itself (`device` in its hello, checked against the known kinds), or from its name for pages that don't send one.
 - One bright (white) button on screen at a time: the action of the row under the pointer or focus. Everything else is a quiet outline. The green "Download all / .zip" pair in the Nearby header is tinted, never filled.
 
 ### Type
@@ -67,6 +69,12 @@ Rules:
 - Spring: `--spring`, a `linear()` curve for stiffness 520, damping 34, settling in 360ms. Falls back to `cubic-bezier(.22, 1, .36, 1)`.
 - Durations: micro 120ms (press, hover), standard 220ms, large 380ms (things that travel).
 - Enter: 6px rise from a 4px blur, 340ms, batches staggered 28ms. Exit: 150ms fade, always faster than enter.
+- Device chips are the exception to the plain enter and exit, because a device arriving is the event the whole page waits for:
+  - Arrive: the chip snaps out from 84% with the spring (420ms) while it clears from a 5px blur. Then the glyph arrives in its own way, once: a phone is lifted in from below at a tilt, a tablet turns upright, a computer opens its lid, a terminal gets its prompt and a cursor that blinks three times while its name is typed in. Unknown kinds just pop.
+  - Link up: one green ring leaves the chip as the beam crosses the divider. Green, because it is the link coming up.
+  - Leave: the light goes out at once, the glyph leaves the way it came (the lid closes, the phone drops, the tablet turns away, the prompt goes dark), then the chip drops 3px into a blur. 300ms in all, still faster than it arrived.
+  - Several chips leaving together each leave from where they stood. Everything that leaves is measured before any of it is lifted out of the flow (rows too).
+  - Going unreachable has no motion: the light turns red and the glyph dims. Reduced motion: chips fade, glyphs and the ring don't move.
 - Lists use FLIP: when a row arrives or leaves, its neighbours slide to their new place. A second change mid-flight retargets.
 - Only `transform`, `opacity` and (briefly) `filter` are animated.
 - Reduced motion: every movement becomes a short fade. Link lights stop blinking and hold a steady dimmed amber.
@@ -109,6 +117,7 @@ Failure path: if the sender leaves, its rows leave too and the download reports 
 2. **The wire.** Progress is a hairline on the row's own bottom border, with a brighter head. It reads as signal on a line, not as a progress bar.
 3. **The viewfinder.** Dragging a file over the window brings four corner brackets in from the centre with the snap spring.
 4. **The code settles.** The pairing code resolves character by character when the popover opens.
+6. **Devices arrive as what they are.** The glyph on a chip plays one small true thing when the device shows up, and the reverse when it goes: a lid, a pick-up, a turn, a prompt.
 5. The logo is the link: two dots and the line between them (`public/icon.svg`). In the top bar it is live: the right dot is the summary light (green if anything is linked, amber while linking or offline, dim when alone), and the left dot and line brighten when linked.
 
 ## 8. Don'ts

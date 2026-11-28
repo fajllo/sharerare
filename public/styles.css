@@ -153,6 +153,7 @@ kbd {
   color: var(--ink); font-weight: 510; font-size: 12.5px; white-space: nowrap;
   transition: border-color var(--t-std), color var(--t-std), background-color var(--t-micro);
 }
+.chip { position: relative; }
 .chip .who { color: var(--ink-4); font-weight: 400; }
 .chip .nm { overflow: hidden; text-overflow: ellipsis; }
 .chip.unreachable, .chip.connecting { color: var(--ink-3); }
@@ -419,6 +420,61 @@ html.viewing { overflow: hidden; }
 .pop-paired { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; margin: 0; padding: 0 0 12px; font-size: 12px; color: var(--ink-3); }
 .pop-paired[hidden] { display: none; }
 .pop-paired .link { font-size: 12px; color: var(--ink-2); }
+
+/* ---------- device glyphs ----------
+   What kind of device a chip is: phone, tablet, computer, terminal. Drawn in
+   the text colour, so it dims with the chip when the device can't be reached.
+   Each kind arrives and leaves in its own way; transform and opacity only. */
+.dev {
+  width: 14px; height: 14px; flex: none; margin: 0 -2px 0 -1px; overflow: visible;
+  fill: none; stroke: currentColor; stroke-width: 1.3; stroke-linecap: round; stroke-linejoin: round;
+  color: var(--ink-4); transition: color var(--t-std);
+}
+.chip.connected .dev, .chip.me .dev { color: var(--ink-2); }
+.dev, .dev * { transform-box: fill-box; transform-origin: 50% 50%; }
+.dev .g-lid { transform-origin: 50% 100%; }
+
+/* arrive: a phone is lifted into view, a tablet turns upright, a computer
+   opens its lid, a terminal gets its prompt and a blinking cursor */
+.chip.arrive .dev, .chip.arrive .dev * { animation-delay: 110ms; animation-fill-mode: both; }
+.chip.arrive[data-device="phone"] .dev { animation-name: dev-lift; animation-duration: 520ms; animation-timing-function: var(--spring); }
+.chip.arrive[data-device="tablet"] .dev { animation-name: dev-turn; animation-duration: 520ms; animation-timing-function: var(--spring); }
+.chip.arrive[data-device="device"] .dev { animation-name: dev-pop; animation-duration: 420ms; animation-timing-function: var(--spring); }
+.chip.arrive[data-device="computer"] .g-lid { animation-name: dev-open; animation-duration: 560ms; animation-timing-function: var(--spring); }
+.chip.arrive[data-device="computer"] .g-base { animation-name: dev-fade; animation-duration: 200ms; animation-timing-function: var(--ease-out); animation-delay: 40ms; }
+.chip.arrive[data-device="cli"] .g-body { animation-name: dev-fade; animation-duration: 200ms; animation-timing-function: var(--ease-out); animation-delay: 40ms; }
+.chip.arrive[data-device="cli"] .g-prompt { animation-name: dev-prompt; animation-duration: 260ms; animation-timing-function: var(--ease-out); animation-delay: 160ms; }
+.chip.arrive[data-device="cli"] .g-cursor { animation-name: dev-cursor; animation-duration: 900ms; animation-timing-function: steps(1, end); animation-delay: 200ms; }
+@keyframes dev-lift { from { transform: translateY(8px) rotate(-18deg); opacity: 0; } }
+@keyframes dev-turn { from { transform: rotate(90deg) scale(.8); opacity: 0; } }
+@keyframes dev-pop { from { transform: scale(.5); opacity: 0; } }
+@keyframes dev-open { from { transform: scaleY(.06); } }
+@keyframes dev-fade { from { opacity: 0; } }
+@keyframes dev-prompt { from { transform: translateX(-3px); opacity: 0; } }
+@keyframes dev-cursor { 0%, 34%, 67% { opacity: 0; } 17%, 50%, 84%, 100% { opacity: 1; } }
+
+/* the link came up: one ring leaves the chip, as the beam crosses the divider */
+.chip.linked-now::after {
+  content: ""; position: absolute; inset: -1px; border-radius: inherit; border: 1px solid var(--led); pointer-events: none;
+  animation: chip-ring 700ms var(--ease-out) both;
+}
+@keyframes chip-ring { from { opacity: .75; } to { opacity: 0; transform: scale(1.1, 1.5); } }
+
+/* depart: the light goes out first, the glyph leaves the way it came, then
+   the chip drops away (leaveDevice in motion.js) */
+.depart .led { background: var(--ink-4) !important; box-shadow: none !important; animation: none !important; opacity: 1 !important; transition: none; }
+.depart .chip { color: var(--ink-3); border-color: var(--line); transition: none; }
+.depart .dev, .depart .dev * { animation-fill-mode: both; animation-timing-function: var(--ease-in); animation-duration: 200ms; }
+.depart [data-device="phone"] .dev { animation-name: dev-drop; }
+.depart [data-device="tablet"] .dev { animation-name: dev-turn-away; }
+.depart [data-device="device"] .dev { animation-name: dev-pop-away; }
+.depart [data-device="computer"] .g-lid { animation-name: dev-close; }
+.depart [data-device="cli"] .g-prompt, .depart [data-device="cli"] .g-cursor { animation-name: dev-fade-away; animation-duration: 90ms; }
+@keyframes dev-drop { to { transform: translateY(7px) rotate(14deg); opacity: 0; } }
+@keyframes dev-turn-away { to { transform: rotate(-90deg) scale(.8); opacity: 0; } }
+@keyframes dev-pop-away { to { transform: scale(.5); opacity: 0; } }
+@keyframes dev-close { to { transform: scaleY(.06); } }
+@keyframes dev-fade-away { to { opacity: 0; } }
 
 /* device chip: the route, when it leaves the local network */
 .chip .route { color: var(--ink-4); font-weight: 400; }

@@ -1,5 +1,6 @@
 import { Mesh, randomId, randomCode, isCode } from './mesh.js';
-import { flip, reconcile, tick, scramble, popIn, popOut, enter, reduced, EASE_IN } from './motion.js';
+import { flip, reconcile, tick, scramble, popIn, popOut, enter, enterDevice, leaveDevice, once, typeIn, reduced, EASE_IN } from './motion.js';
+import { GLYPHS, KIND_LABEL, kindOf, ownKind } from './device.js';
 import { renderSVG } from '../vendor/uqr.js';
 import { buildZip, cleanSegment, EntrySink, uniquePath } from './zip.js';
 import { previewKind, renderPreview } from './preview.js';
@@ -40,6 +41,20 @@ function icon(name, cls) {
   const path = document.createElementNS(NS, 'path');
   path.setAttribute('d', ICONS[name]);
   svg.append(path);
+  return svg;
+}
+
+// The drawing on a device chip: a phone, a tablet, a computer or a terminal.
+function deviceGlyph(kind) {
+  const svg = document.createElementNS(NS, 'svg');
+  svg.setAttribute('viewBox', '0 0 16 16');
+  svg.setAttribute('aria-hidden', 'true');
+  svg.setAttribute('class', 'dev');
+  for (const [tag, attrs] of GLYPHS[kind] || GLYPHS.device) {
+    const part = document.createElementNS(NS, tag);
+    for (const [k, v] of Object.entries(attrs)) part.setAttribute(k, v);
+    svg.append(part);
+  }
   return svg;
 }
 
@@ -86,7 +101,7 @@ function defaultName() {
 
 // ---------- state ----------
 
-const me = { name: store.get('sr-name') || defaultName() };
+const me = { name: store.get('sr-name') || defaultName(), kind: ownKind(navigator.userAgent, navigator.maxTouchPoints) };
 const shelf = new Map(); // id -> { id, name, size, type, kind, text, thumb, addedAt, blob }
 const saved = new Set(); // download keys already saved to disk and released
 let filter = '';
@@ -108,7 +123,7 @@ if (isCode(hashCode)) {
 }
 
 const mesh = new Mesh({
-  getHello: () => ({ name: me.name }),
+  getHello: () => ({ name: me.name, device: me.kind }),
   getShelf: () => [...shelf.values()].map(({ blob, ...meta }) => meta),
   getBlob: (id) => shelf.get(id)?.blob ?? null,
 });
@@ -418,27 +433,54 @@ function copyButton(text) {
 }
 
 // ----- devices
+const justLinked = new Set(); // peer ids whose link came up since the last render
+
 function renderDevices() {
   const peers = shownPeers().sort((a, b) => a.since - b.since);
   reconcile($('devices'), [{ me: true }, ...peers], {
     key: (p) => (p.me ? 'me' : p.id),
+    enter: enterDevice,
+    leave: leaveDevice,
     create: (p) => (p.me
-      ? el('li', {}, el('div', { class: 'chip me' }, el('span', { class: 'who' }, 'You'), el('button', { class: 'link nm', type: 'button', title: 'Rename this device', onclick: startRename })))
-      : el('li', {}, el('button', { class: 'chip', type: 'button', onclick: () => showOnly(p.id) }, el('i', { class: 'led' }), el('span', { class: 'nm' }), el('span', { class: 'route' })))),
+      ? el('li', {}, el('div', { class: 'chip me', 'data-device': me.kind }, deviceGlyph(me.kind), el('span', { class: 'who' }, 'You'), el('button', { class: 'link nm', type: 'button', title: 'Rename this device', onclick: startRename })))
+      : el('li', {}, el('button', { class: 'chip', type: 'button', onclick: () => showOnly(p.id) }, el('i', { class: 'led' }), deviceGlyph('device'), el('span', { class: 'nm' }), el('span', { class: 'route' })))),
     update: (node, p) => {
       const nm = node.querySelector('.nm');
-      if (p.me) { if (nm) nm.textContent = me.name; return; }
       const chip = node.firstElementChild;
-      chip.className = `chip ${p.state}${only === p.id ? ' picked' : ''}`;
+      if (p.me) {
+        if (nm) nm.textContent = me.name;
+        if (!node._arrived) { node._arrived = true; once(chip, 'arrive', 1100); }
+        return;
+      }
+      chip.className = `chip ${p.state}${only === p.id ? ' picked' : ''}${chip._once?.arrive ? ' arrive' : ''}${chip._once?.['linked-now'] ? ' linked-now' : ''}`;
       chip.setAttribute('aria-pressed', String(only === p.id));
       chip.querySelector('.led').className = `led ${p.state === 'connected' ? 'on' : p.state === 'connecting' ? 'wait' : 'bad'}`;
-      nm.textContent = peerName(p);
+
+      // The glyph says what kind of device it is. It arrives in its own way,
+      // once: when the chip appears, or when the device first says what it is.
+      const kind = kindOf(p.hello);
+      if (chip.dataset.device !== kind) {
+        chip.dataset.device = kind;
+        chip.querySelector('.dev').replaceWith(deviceGlyph(kind));
+        once(chip, 'arrive', 1100);
+      }
+      // One ring off the chip when its link comes up, with the beam.
+      if (justLinked.delete(p.id)) once(chip, 'linked-now', 720);
+
+      const name = peerName(p);
+      if (nm._text !== name) {
+        nm._text = name;
+        // A terminal's name is typed in the first time it is known.
+        if (kind === 'cli' && p.hello && !nm._typed) { nm._typed = true; typeIn(nm, name); }
+        else nm.textContent = name;
+      }
       const overNet = p.state === 'connected' && p.route === 'internet';
       node.querySelector('.route').textContent = overNet ? 'internet' : '';
       const link = p.state === 'connected' ? (overNet ? 'Linked directly over the internet' : 'Linked directly on this network') : p.state === 'connecting' ? 'Linking…' : "Can't reach this device directly";
-      chip.title = `${link}. ${only === p.id ? 'Showing only this device. Click to show all.' : 'Click to show only what this device shares.'}`;
+      chip.title = `${KIND_LABEL[kind]}. ${link}. ${only === p.id ? 'Showing only this device. Click to show all.' : 'Click to show only what this device shares.'}`;
     },
   });
+  justLinked.clear();
 }
 
 // Narrow "Nearby" to one device (click its chip, or its name on a row). Again to clear.
@@ -774,6 +816,7 @@ setInterval(() => {
 mesh.addEventListener('peers', (e) => {
   const { peer, was, removed } = e.detail || {};
   if (peer && !removed && peer.state === 'connected' && was !== 'connected') {
+    justLinked.add(peer.id);
     const beam = $('beam');
     beam.classList.remove('go');
     void beam.offsetWidth;

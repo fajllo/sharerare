@@ -39,7 +39,7 @@ test('static site is served with a strict CSP and no third-party hosts', async (
   assert.match(csp, /default-src 'self'/);
   assert.match(csp, /script-src 'self'/);
   assert.equal(res.headers.get('x-content-type-options'), 'nosniff');
-  for (const p of ['/', '/js/app.js', '/js/mesh.js', '/js/motion.js', '/styles.css']) {
+  for (const p of ['/', '/js/app.js', '/js/mesh.js', '/js/motion.js', '/js/device.js', '/styles.css']) {
     const text = await (await fetch(dev.base + p)).text();
     const hosts = (text.match(/\b(?:https?|wss?):\/\/[a-z0-9.-]+\.[a-z]{2,}/gi) || []).filter((u) => !u.includes('www.w3.org'));
     assert.deepEqual(hosts, [], `${p} references an external host`);

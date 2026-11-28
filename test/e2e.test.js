@@ -484,7 +484,7 @@ test('hiding says goodbye: the other side drops the device even if it never noti
   await a.page.waitForSelector('#pair:not([hidden])');
   await a.page.click('#visible');
   await b.page.waitForFunction(() => !window.sharerare.mesh.peers.size && !document.querySelector('#nearby .row'), { timeout: 3000 });
-  assert.equal(await b.page.$$eval('#devices li', (els) => els.length), 1, 'only "You" is left');
+  assert.equal(await b.page.$$eval('#devices li:not(.depart)', (els) => els.length), 1, 'only "You" is left (the chip that left may still be powering down)');
 });
 
 test('a link that goes silent is noticed and dropped', { skip }, async (t) => {
@@ -559,6 +559,47 @@ test('when a device leaves, its files vanish from the others', { skip }, async (
   await a.close();
   await b.page.waitForFunction(() => document.querySelectorAll('#nearby .row').length === 0 && document.querySelectorAll('#devices li').length === 1, { timeout: 15_000 });
   assert.match(await b.page.$eval('#nearby-empty', (e) => e.textContent), /No devices nearby yet/);
+});
+
+test('device chips say what kind of device it is, and a device that leaves powers down', { skip }, async (t) => {
+  const a = await device('Laptop');
+  const b = await device('Desk');
+  const c = await device('Third');
+  t.after(() => Promise.all([a.close(), b.close().catch(() => {}), c.close().catch(() => {})]));
+  await waitLinked(a, ['Desk', 'Third']);
+
+  // Every chip carries its kind and the glyph for it; "You" has one too.
+  const chips = () => a.page.$$eval('#devices .chip', (els) => els.map((e) => [e.querySelector('.nm').textContent, e.dataset.device, [...e.querySelectorAll('.dev *')].map((p) => p.getAttribute('class')).join(' ')]));
+  await a.page.waitForFunction(() => document.querySelectorAll('#devices .chip[data-device="computer"]').length === 3);
+  assert.deepEqual((await chips()).map((x) => x.slice(1)), Array(3).fill(['computer', 'g-lid g-base']));
+  assert.match(await a.page.$eval('#devices button.chip', (e) => e.title), /^Computer\. Linked directly on this network\./);
+
+  // A device says what it is in its hello. Only known kinds count; otherwise
+  // the name decides (a page from before the glyphs, a made-up kind).
+  const says = (d, hello) => d.page.evaluate((h) => { const { mesh } = window.sharerare; mesh.getHello = () => h; mesh.announce(); }, hello);
+  const kindOn = (name) => a.page.evaluate((n) => [...document.querySelectorAll('#devices button.chip')].find((e) => e.querySelector('.nm').textContent === n)?.dataset.device, name);
+  await says(b, { name: 'Pocket', device: 'phone' });
+  await a.page.waitForFunction(() => document.querySelector('#devices .chip[data-device="phone"] .nm')?.textContent === 'Pocket');
+  await says(c, { name: 'Build box · Terminal', device: '<svg onload=alert(1)>' });
+  await a.page.waitForFunction(() => document.querySelector('#devices .chip[data-device="cli"] .nm')?.textContent === 'Build box · Terminal');
+  assert.equal(await kindOn('Pocket'), 'phone');
+  assert.equal(await a.page.$$eval('#devices .chip[data-device="cli"] .dev *', (els) => els.map((p) => p.getAttribute('class')).join(' ')), 'g-body g-prompt g-cursor');
+
+  // Both leave at once: each chip powers down where it stood (not piled onto
+  // the first one), keeps its whole name, and is gone a moment later.
+  await a.page.evaluate(() => {
+    window.left = [];
+    new MutationObserver((list) => {
+      for (const m of list) if (m.target.tagName === 'LI' && m.target.classList.contains('depart')) window.left.push({ at: m.target.style.left, name: m.target.querySelector('.nm').textContent, cut: m.target.querySelector('.nm').scrollWidth > m.target.querySelector('.nm').clientWidth + 1 });
+    }).observe(document.getElementById('devices'), { subtree: true, attributes: true, attributeFilter: ['class'] });
+    for (const peer of [...window.sharerare.mesh.peers.values()]) window.sharerare.mesh.removePeer(peer);
+  });
+  await a.page.waitForFunction(() => document.querySelectorAll('#devices li').length === 1, { timeout: 5_000 });
+  const left = await a.page.evaluate(() => window.left);
+  assert.equal(left.length, 2);
+  assert.notEqual(left[0].at, left[1].at, 'each leaves from its own place');
+  assert.deepEqual(left.map((x) => x.cut), [false, false], 'names are not cut short on the way out');
+  assert.deepEqual([...a.errors], []);
 });
 
 test('a hidden device is reachable only through its pairing code', { skip }, async (t) => {

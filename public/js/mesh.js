@@ -490,6 +490,16 @@ export class Mesh extends EventTarget {
     return peer.rtt;
   }
 
+  // How many bytes have left this device for a peer. `peer.tx` counts what
+  // was handed to the link, and that comes in bursts: pump() fills a
+  // channel's buffer, then waits for it to drain. What still waits in a
+  // buffer has not gone anywhere, so it is not counted until it has.
+  sentTo(peer) {
+    let waiting = 0;
+    for (const upload of this.uploads) if (upload.peerId === peer.id) waiting += upload.channel?.bufferedAmount || 0;
+    return Math.max(0, peer.tx - waiting);
+  }
+
   newPc(peer, sid) {
     this.closePc(peer);
     const pc = (peer.pc = new RTCPeerConnection({ iceServers: this.iceServersFor(peer) }));

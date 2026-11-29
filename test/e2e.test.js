@@ -661,6 +661,27 @@ test('the route line: the way to a linked device hop by hop, and dashes while by
   await waitForFile(path.join(b.dir, 'film.bin'), 24 * 1024 * 1024);
   await Promise.all([a, b].map((d) => d.page.waitForFunction(() => !document.getElementById('path').matches('.tx, .rx'))));
 
+  // A slow link: a file is queued in bursts (2 MB, then a wait while it
+  // leaves). The dashes run for as long as bytes are leaving, not only at the
+  // moment they are queued. Here one burst takes two seconds to leave.
+  const leaving = await a.page.evaluate(async () => {
+    const { mesh } = window.sharerare;
+    const peer = [...mesh.peers.values()].find((p) => p.state === 'connected');
+    const upload = { peerId: peer.id, channel: { bufferedAmount: 2_000_000 } };
+    peer.tx += 2_000_000;
+    mesh.uploads.add(upload);
+    const seen = [];
+    for (let i = 0; i < 20; i++) {
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      upload.channel.bufferedAmount -= 100_000;
+      if (i >= 3) seen.push(document.getElementById('path').matches('.tx:not(.rx)'));
+    }
+    mesh.uploads.delete(upload);
+    return seen;
+  });
+  assert.ok(leaving.every(Boolean), `dashes stopped while bytes were still leaving: ${leaving.map(Number).join('')}`);
+  await a.page.waitForFunction(() => !document.getElementById('path').matches('.tx, .rx'));
+
   // Two linked devices: a route is the way to one of them, so one has to be picked.
   const c = await device('Tablet');
   t.after(() => c.close().catch(() => {})); // closed below, unless something fails first

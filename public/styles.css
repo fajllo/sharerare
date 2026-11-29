@@ -155,7 +155,9 @@ kbd {
 }
 .chip { position: relative; }
 .chip .who { color: var(--ink-4); font-weight: 400; }
-.chip .nm { overflow: hidden; text-overflow: ellipsis; }
+.chip .nm { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+/* a long name is cut short in its chip, and the chip never leaves the window */
+.device-list li { min-width: 0; max-width: 100%; }
 .chip.unreachable, .chip.connecting { color: var(--ink-3); }
 button.chip { cursor: pointer; }
 button.chip { font-family: inherit; }

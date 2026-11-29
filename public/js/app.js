@@ -696,18 +696,22 @@ function measurePath() {
 setInterval(measurePath, 2000);
 
 // Dashes run along the line while bytes move, the way they are going: out on
-// the upper lane, in on the lower. Sampled with the link lights.
+// the upper lane, in on the lower. Sampled with the link lights. Out is what
+// has left this device (mesh.sentTo), not what was queued: on a slow link the
+// queue is filled in a burst every second or two, and the dashes would stop
+// between bursts while the file is still going out.
 const pathFlow = { id: null, rx: 0, tx: 0, rxAt: -1e9, txAt: -1e9 };
 function tickPath() {
   const box = $('path');
   const peer = box.hidden ? null : pathPeer();
   if (!peer) return;
   const now = performance.now();
-  if (pathFlow.id !== peer.id) Object.assign(pathFlow, { id: peer.id, rx: peer.rx, tx: peer.tx, rxAt: -1e9, txAt: -1e9 });
+  const tx = mesh.sentTo(peer);
+  if (pathFlow.id !== peer.id) Object.assign(pathFlow, { id: peer.id, rx: peer.rx, tx, rxAt: -1e9, txAt: -1e9 });
   if (peer.rx > pathFlow.rx) pathFlow.rxAt = now;
-  if (peer.tx > pathFlow.tx) pathFlow.txAt = now;
+  if (tx > pathFlow.tx) pathFlow.txAt = now;
   pathFlow.rx = peer.rx;
-  pathFlow.tx = peer.tx;
+  pathFlow.tx = tx;
   box.classList.toggle('rx', now - pathFlow.rxAt < 600);
   box.classList.toggle('tx', now - pathFlow.txAt < 600);
 }
@@ -1061,7 +1065,7 @@ const lastBytes = new Map();
 setInterval(() => {
   let any = false;
   for (const peer of mesh.peers.values()) {
-    const total = peer.rx + peer.tx;
+    const total = peer.rx + mesh.sentTo(peer);
     const moved = total - (lastBytes.get(peer.id) ?? total);
     lastBytes.set(peer.id, total);
     const led = document.querySelector(`#devices li[data-key="${peer.id}"] .led`);

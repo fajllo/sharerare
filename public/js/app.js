@@ -1,7 +1,7 @@
 import { Mesh, randomId, randomCode, isCode, whyNoLink } from './mesh.js';
 import { flip, reconcile, tick, scramble, popIn, popOut, enter, enterDevice, leaveDevice, once, typeIn, reduced, EASE_IN, EASE_OUT, SPRING } from './motion.js';
 import { GLYPHS, KIND_LABEL, kindOf, ownKind } from './device.js';
-import { renderSVG } from '../vendor/uqr.js';
+import { qrSVG } from './qr.js';
 import { buildZip, cleanSegment, EntrySink, uniquePath } from './zip.js';
 import { previewKind, renderPreview } from './preview.js';
 
@@ -1077,7 +1077,7 @@ function openPair() {
   const r = pairBtn.getBoundingClientRect();
   pair.style.top = `${r.bottom + scrollY + 8}px`;
   pair.style.left = `${Math.max(12, r.right + scrollX - 324)}px`;
-  $('qr').innerHTML = renderSVG(pairLink(), { border: 0, ecc: 'M' }); // SVG generated locally from our own link
+  $('qr').innerHTML = qrSVG(pairLink()); // SVG generated locally from our own link
   $('visible').checked = visible;
   $('wan').checked = wan;
   renderPaired();
@@ -1118,7 +1118,7 @@ function qrTravel(from, to) {
 function openQrFull() {
   if (!qrFull.hidden) return;
   closeTip();
-  qrBig.innerHTML = renderSVG(pairLink(), { border: 0, ecc: 'M' }); // SVG generated locally from our own link
+  qrBig.innerHTML = qrSVG(pairLink()); // SVG generated locally from our own link
   $('qr-full-code').textContent = prettyCode(myCode);
   const from = $('qr').getBoundingClientRect();
   qrFull.hidden = false;
@@ -1226,7 +1226,7 @@ $('unpair').addEventListener('click', () => {
   joined = [];
   store.set('sr-joined', '[]');
   mesh.setRooms(rooms());
-  $('qr').innerHTML = renderSVG(pairLink(), { border: 0, ecc: 'M' }); // SVG generated locally from our own link
+  $('qr').innerHTML = qrSVG(pairLink()); // SVG generated locally from our own link
   scramble($('code'), prettyCode(myCode));
   renderPaired();
   render();

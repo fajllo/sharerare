@@ -3,7 +3,7 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { candidateAddress, candidateAllowed, cleanLabel, cleanText, isLocalAddress, routeOfPair, rttOfPair, whyNoLink } from '../public/js/mesh.js';
+import { candidateAddress, candidateAllowed, cleanLabel, cleanText, isLocalAddress, linkFacts, routeOfPair, rttOfPair, whyNoLink } from '../public/js/mesh.js';
 
 const line = (address, typ = 'host') => `candidate:1 1 UDP 2122260223 ${address} 50000 typ ${typ}`;
 
@@ -50,6 +50,31 @@ test('the round trip of a link, in milliseconds, or nothing when the browser doe
   for (const pair of [undefined, null, {}, { currentRoundTripTime: '0.01' }, { currentRoundTripTime: -1 }, { currentRoundTripTime: NaN }, { currentRoundTripTime: 3600 }]) {
     assert.equal(rttOfPair(pair), null, JSON.stringify(pair));
   }
+});
+
+test('what a link reports about itself: addresses, protocol, encryption, and nothing it did not say', () => {
+  const facts = linkFacts({
+    pair: { currentRoundTripTime: 0.081 },
+    transport: { tlsVersion: 'FEFC', dtlsCipher: 'TLS_AES_128_GCM_SHA256' },
+    local: { address: '83.24.117.206', port: 61022, protocol: 'udp', candidateType: 'srflx', networkType: 'wifi' },
+    remote: { address: '192.168.1.20', port: 49152, protocol: 'udp', candidateType: 'host' },
+  });
+  assert.deepEqual(facts, {
+    rtt: 81, protocol: 'UDP', tls: 'DTLS 1.3', cipher: 'TLS_AES_128_GCM_SHA256',
+    local: { address: '83.24.117.206', port: 61022, public: true, behindNat: true, network: 'Wi‑Fi' },
+    remote: { address: '192.168.1.20', port: 49152, public: false, behindNat: false, network: null },
+  });
+  // A browser that hides local addresses gives a name or nothing: no address is shown, and no port without one.
+  for (const address of ['', undefined, 'a1b2c3d4-0000-4000-8000-123456789abc.local', 'example.com', '<b>1.2.3.4</b>']) {
+    assert.deepEqual(linkFacts({ local: { address, port: 5000 } }).local, { address: null, port: null, public: null, behindNat: false, network: null }, String(address));
+  }
+  assert.equal(linkFacts({ local: { address: '10.0.0.2', port: 70000 } }).local.port, null);
+  assert.equal(linkFacts({ local: { address: 'FE80::1%en0', port: 5000 } }).local.address, 'fe80::1');
+  // Anything that isn't what it should be is left out, and nothing at all is fine.
+  const odd = linkFacts({ pair: {}, transport: { tlsVersion: '<script>', dtlsCipher: 'x"onload=1' }, local: { protocol: 'quic', networkType: 'carrier pigeon' } });
+  assert.deepEqual([odd.rtt, odd.protocol, odd.tls, odd.cipher, odd.local.network], [null, null, null, null, null]);
+  assert.equal(linkFacts(null).local.address, null);
+  assert.equal(linkFacts({ transport: { tlsVersion: 'FEFD' } }).tls, 'DTLS 1.2');
 });
 
 test('names from other devices cannot drive a terminal or reorder text', () => {

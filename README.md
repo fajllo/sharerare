@@ -70,7 +70,7 @@ By default there is **no STUN and no TURN server** (`ICE_SERVERS = []` in [publi
 
 Paired devices tell each other, through the pairing room and before any link, whether they allow internet links and which network they are on. So when two phones on mobile data are paired, the page says at once what is missing ("Allow internet link" here, or "Waiting for … to allow internet links"), instead of trying for a while and then suggesting Wi‑Fi. When both allow it and the link still fails, it says that mobile data often blocks direct links, and suggests the same Wi‑Fi or a hotspot from one phone.
 
-On the same network the local route still wins, because WebRTC prefers it. A device chip says "· internet" when a link leaves the local network. The command-line client stays LAN-only.
+On the same network the local route still wins, because WebRTC prefers it. A device chip says "· internet" when a link leaves the local network. The command-line client stays LAN-only unless it is run with `--internet`, and it tells paired devices which of the two it is, like a page does.
 
 **The page checks the addresses it is offered, too.** A browser only offers its own local addresses, but it would dial any address the other side sends. So every address a device offers is checked before it is used: a private or link-local IP address or an mDNS name is fine, anything else is dropped unless that device is paired and "Allow links over the internet" is on. Without that check, someone in the same pairing room (a stranger behind the same public address on a mobile carrier, a VPN or a hotel network, or someone who guessed a code) could have linked from anywhere just by offering a public address. As a second check, when a link comes up the route it actually uses is read from the browser, and a link that left the local network without being allowed to is dropped before the device's name or file list is sent. Two public IPv6 addresses in the same /64 count as local, because that is what most home routers hand out.
 
@@ -91,7 +91,7 @@ On the same network the local route still wins, because WebRTC prefers it. A dev
 
 ## Command line
 
-The same thing from a terminal, published to npm as **[`sharerare`](https://www.npmjs.com/package/sharerare)** (0.2.0, 28 Nov 2026). The CLI is a peer like any browser tab: it joins the same pairing rooms and runs the same protocol code as the page (`public/js/mesh.js`), so it shows up in the browser as a device and sees what browsers share. Files still travel directly between the devices.
+The same thing from a terminal, published to npm as **[`sharerare`](https://www.npmjs.com/package/sharerare)** (0.2.1, 29 Nov 2026). The CLI is a peer like any browser tab: it joins the same pairing rooms and runs the same protocol code as the page (`public/js/mesh.js`), so it shows up in the browser as a device and sees what browsers share. Files still travel directly between the devices.
 
 ```bash
 npx sharerare send report.pdf            # from this folder without npm: node cli/sharerare.js
@@ -136,7 +136,7 @@ builds `dist/npm/` (only the CLI, the shared protocol, ZIP and QR code, the READ
 
 ```bash
 npm login
-npm publish ./dist/sharerare-0.2.0.tgz
+npm publish ./dist/sharerare-0.2.1.tgz
 ```
 
 The version lives in [cli/npm.json](cli/npm.json); raise it before each publish. The npm account needs two-factor authentication to publish. A brand-new package shows as `0.0.0-stage` for a minute or two while npm processes it.
@@ -165,17 +165,19 @@ The version lives in [cli/npm.json](cli/npm.json); raise it before each publish.
 npm test
 ```
 
-73 tests. The signaling, presence, end-to-end, CLI and package ones run against the real Worker under `wrangler dev`:
+75 tests. The signaling, presence, end-to-end, CLI and package ones run against the real Worker under `wrangler dev`:
 
 - **Room logic** (7): grouping by IPv4 address and IPv6 /64, local addresses sharing one network under `wrangler dev`, pairing-code validation, the network label never containing the address.
 - **Signaling** (8): introductions, each client told its network label (and unable to forge it), relay only to the addressed peer with a server-stamped sender, room isolation, reconnect without a false "left", keep-alive, refusal of bad ids, bad codes and cross-origin sockets, strict CSP, no external hosts in any asset.
 - **End to end in real Chrome** (13): two devices link directly; Download all for everything and for one picked device, with the queue; Download as .zip from two devices (folders, duplicate names, CRCs checked by Python's `zipfile`); hiding while paired and "Unpair all"; hiding drops the device on the other side even when its link can't close; a silent link is dropped; the pairing panel closes on a phone (close button, tap above the sheet); the internet opt-in (STUN only for paired devices that allow it, local route still used on the same network); the activity log on both sides, across a reload; preview of an image, an HTML file (shown as text, its scripts never run), a CSV table and a WAV file, with arrow keys, Save without a second transfer, and Space/Esc; the network label in the pairing panel and the explanation when a linked device is seen on another network; the redial when a device's own sockets disagree; a 48 MB file and a file with a Polish name arrive byte-exact; notes, remove, undo and rename propagate; a device leaving takes its files with it; a hidden device is reachable only by code; pairing-form errors; an unreachable device that only shares the network stays hidden, a paired one is shown as unreachable, and neither disturbs healthy links.
 
+- **Paired devices on different networks** (1): a page tells a device that opened its code whether it allows internet links and which network it is on, before any link, and tells a stranger behind the same address nothing; the line under the chips goes from "is on another network" with the "Allow internet link" button, to "Waiting for … to allow internet links", to "Can't reach … over the internet", and stays there through retries; what a device says about itself is read only from a paired device and only as a yes/no and a network label. The pairing-form test also puts the QR full screen and back, with `Esc` and with a tap.
+
 - **Sections and tells** (1, plus assertions in the tests above): a section that is on the page from the start comes in once and is never replayed, and one that shows up later fades in for 220ms; an empty page has no Activity section; (i) opens the rest of a line, `Esc` closes the tip before the pairing panel, and (i) in a switch row leaves the switch alone.
 
 - **Device kinds** (3): this device as phone, tablet or computer from the user agent (an iPad in desktop mode included); another device from the kind it says, only if that is a known kind, else from its name; a glyph and a label for every kind. One more end-to-end test checks the chips in Chrome: the kind and glyph on each, a made-up kind ignored, and two devices leaving at once each powering down in place with their names intact.
 
-- **Where a link may go, and what a name may contain** (4): local addresses are private IPs and mDNS names only; an offered public address is refused unless internet links are allowed with that device; the route a link took (a public end is "internet", two IPv6 addresses in one /64 are not); names lose control and text-reordering characters, notes keep only tabs and line breaks. In Chrome: a device that offers only a public address is never dialled, and a link whose route left the network is dropped before a name or a file list is sent, then links normally on a local route.
+- **Where a link may go, and what a name may contain** (5): local addresses are private IPs and mDNS names only; an offered public address is refused unless internet links are allowed with that device; the route a link took (a public end is "internet", two IPv6 addresses in one /64 are not); names lose control and text-reordering characters, notes keep only tabs and line breaks. Why a paired device has no link, as the one thing to do about it (allow internet links here, wait for the other side, or change network). In Chrome: a device that offers only a public address is never dialled, and a link whose route left the network is dropped before a name or a file list is sent, then links normally on a local route.
 - **Hardening** (5): pairing-code connections are budgeted per network (not the network room, not the dev server, and a broken limiter never blocks pairing); the reconnect key format; a peer id can't be taken over without its key, while the tab itself still reconnects without a false "left"; a port that swallows the fast path's connection costs one wait, not one per file, and an empty file never tries; a device with escape sequences in its name, file names and a note can't drive the terminal (`ls`, `cat`, `get`); Ctrl+C in the middle of a download exits 130 with no `.part` left, and the sender still names who stopped.
 - **Presence** (1): a socket that stops pinging is dropped and announced as gone; one that pings stays.
 - **ZIP writer** (3): CRC-32, archives with UTF-8 names read back byte-exact by Python's `zipfile`, with and without ZIP64 records, safe and unique names.

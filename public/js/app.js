@@ -878,7 +878,7 @@ function renderStatus() {
     const who = names(theirs);
     setSignature(hint, `theirs:${who}`, () => [tell('globe',
       [el('strong', {}, `Waiting for ${who}`), el('span', { class: 'dim' }, ' to allow internet links')],
-      `On ${theirs.length === 1 ? who : 'each of them'}: Pair a device → turn on “Allow links over the internet”. It links by itself once that is on.`)]);
+      `On ${theirs.length === 1 ? who : 'each of them'}: Pair a device → turn on “Allow links over the internet” (in a terminal: run sharerare with --internet). It links by itself once that is on.`)]);
   } else if (carrier.length) {
     const who = names(carrier);
     setSignature(hint, `carrier:${who}`, () => [tell('nolink',

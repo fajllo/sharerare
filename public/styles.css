@@ -145,7 +145,7 @@ kbd {
 .link:hover { text-decoration-color: var(--ink-2); }
 
 /* ---------- devices ---------- */
-.devices { position: relative; padding: 10px 0 16px; border-bottom: 1px solid var(--line); }
+.devices { position: relative; padding: 10px 0 17px; }
 .device-list { position: relative; display: flex; flex-wrap: wrap; gap: 6px; list-style: none; margin: 0; padding: 0; }
 .chip {
   display: inline-flex; align-items: center; gap: 8px; height: 28px; padding: 0 10px 0 9px; max-width: 100%;
@@ -155,7 +155,9 @@ kbd {
 }
 .chip { position: relative; }
 .chip .who { color: var(--ink-4); font-weight: 400; }
-.chip .nm { overflow: hidden; text-overflow: ellipsis; }
+.chip .nm { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+/* a long name is cut short in its chip, and the chip never leaves the window */
+.device-list li { min-width: 0; max-width: 100%; }
 .chip.unreachable, .chip.connecting { color: var(--ink-3); }
 button.chip { cursor: pointer; }
 button.chip { font-family: inherit; }
@@ -173,8 +175,9 @@ button.chip:active { transform: scale(.97); }
 .hint-action { gap: 6px; }
 .hint-action svg { width: 14px; height: 14px; color: var(--ink-3); }
 .devices-hint .link { color: var(--ink-2); }
-/* one sweep along the divider when a link comes up */
-.beam { position: absolute; left: 0; right: 0; bottom: -1px; height: 1px; overflow: hidden; pointer-events: none; }
+/* the divider under the devices, and one sweep along it when a link comes up.
+   It is an element, so it can slide with what is under it (the route line). */
+.beam { position: absolute; left: 0; right: 0; bottom: 0; height: 1px; overflow: hidden; pointer-events: none; background: var(--line); }
 .beam::after {
   content: ""; position: absolute; top: 0; bottom: 0; left: 0; width: 38%;
   background: linear-gradient(90deg, transparent, var(--led), transparent);
@@ -182,6 +185,63 @@ button.chip:active { transform: scale(.97); }
 }
 .beam.go::after { animation: beam 900ms var(--ease-out); }
 @keyframes beam { 0% { transform: translateX(-110%); opacity: 0; } 20% { opacity: 1; } 100% { transform: translateX(290%); opacity: 0; } }
+
+/* ---------- the route line ----------
+   The way to a linked device, hop by hop: this device, the network (or the
+   networks and the internet between them), the other device. Dashes run along
+   it while bytes move: out on the upper lane, in on the lower. */
+.path { margin: 14px 0 1px; padding: 0 1px; }
+.path-line { position: relative; display: flex; justify-content: space-between; height: 49px; }
+.path-wire { position: absolute; left: 14px; right: 14px; top: 13px; height: 1px; background: var(--line-2); transform-origin: 0 50%; }
+.flow { position: absolute; left: 0; right: 0; height: 1px; overflow: hidden; opacity: 0; transition: opacity 500ms 100ms; }
+.flow.out { top: -2px; }
+.flow.in { top: 2px; transform: scaleX(-1); }
+.flow::before {
+  content: ""; position: absolute; top: 0; bottom: 0; left: -22px; right: 0;
+  background: repeating-linear-gradient(90deg, transparent 0 12px, rgba(70, 224, 143, .2) 12px, var(--led) 22px);
+  animation: path-flow 300ms linear infinite paused;
+}
+.path.tx .flow.out, .path.rx .flow.in { opacity: 1; transition: opacity 120ms; }
+.path.tx .flow.out::before, .path.rx .flow.in::before { animation-play-state: running; }
+@keyframes path-flow { to { transform: translateX(22px); } }
+
+.hop { position: relative; flex: none; width: 27px; }
+.hop-node {
+  display: grid; place-items: center; width: 27px; height: 27px; border-radius: 50%;
+  border: 1px solid var(--line-2); background: var(--bg); color: var(--ink-3);
+  transition: border-color var(--t-std), color var(--t-std);
+}
+.hop-node svg { width: 14px; height: 14px; }
+.hop-node .dev { margin: 0; color: inherit; }
+.hop.me .hop-node, .hop.them .hop-node { background: var(--raise); color: var(--ink-2); }
+.path.tx .hop-node, .path.rx .hop-node { border-color: rgba(70, 224, 143, .38); }
+.hop-label {
+  position: absolute; top: 32px; left: 50%; transform: translateX(-50%);
+  display: flex; align-items: center; gap: 0; height: 17px;
+  font-size: 11.5px; line-height: 17px; color: var(--ink-3); white-space: nowrap;
+}
+.hop-label.tell { align-items: center; gap: 0; max-width: none; }
+.hop-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.hop.me .hop-label { left: 1px; transform: none; color: var(--ink-4); }
+/* a long name stops short of the label next to it: half the line less the middle label, or a quarter less a network's */
+.hop.them .hop-label { left: auto; right: 1px; transform: none; max-width: min(220px, calc(50vw - 112px)); color: var(--ink-2); font-weight: 510; }
+.path[data-route="internet"] .hop.them .hop-label { max-width: min(130px, calc(25vw - 58px)); }
+.hop.edge .hop-label { color: var(--ink-4); }
+.path-rtt { font: 500 11px/17px var(--mono); font-variant-numeric: tabular-nums; color: var(--ink-4); }
+.path-rtt:not(:empty)::before { content: "·"; margin: 0 6px; }
+.hop-label .tell-more { margin: 0 0 0 3px; }
+
+/* traced once, from this device to the other: the wire is drawn and each hop
+   lands as it gets there */
+.path.trace .path-wire { animation: path-draw 320ms 80ms linear both; }
+.path.trace .hop-node { animation: hop-in 380ms var(--spring) both; animation-delay: calc(60ms + var(--at) * 320ms); }
+.path.trace .hop-label { animation: dev-fade 240ms var(--ease-out) both; animation-delay: calc(120ms + var(--at) * 320ms); }
+@keyframes path-draw { from { transform: scaleX(0); } }
+@keyframes hop-in { from { transform: scale(.5); opacity: 0; } }
+@media (max-width: 600px) {
+  .hop.edge .hop-label { display: none; }
+  .hop.them .hop-label, .path[data-route="internet"] .hop.them .hop-label { max-width: calc(50vw - 104px); }
+}
 
 /* ---------- composer ---------- */
 .composer {
@@ -606,4 +666,5 @@ html.viewing { overflow: hidden; }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; }
   .led.wait { animation: none; opacity: .7; }
+  .flow::before { animation: none; }
 }

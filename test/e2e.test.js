@@ -631,6 +631,90 @@ test('device chips say what kind of device it is, and a device that leaves power
   assert.deepEqual([...a.errors], []);
 });
 
+test('the route line: the way to a linked device hop by hop, and dashes while bytes move', { skip }, async (t) => {
+  const a = await device('Laptop');
+  const b = await device('Phone');
+  t.after(() => Promise.all([a.close(), b.close()]));
+  await Promise.all([waitLinked(a, ['Phone']), waitLinked(b, ['Laptop'])]);
+  const hops = (d) => d.page.$$eval('#path .hop', (els) => els.map((e) => e.querySelector('.hop-name').textContent));
+  const shown = (d, yes) => d.page.waitForFunction((want) => !document.getElementById('path').hidden === want, {}, yes);
+  const pick = (d, name) => d.page.$$eval('#devices button.chip', (chips, n) => chips.find((c) => c.querySelector('.nm').textContent === n).click(), name);
+
+  // One linked device: the route to it is on the page by itself.
+  await Promise.all([shown(a, true), shown(b, true)]);
+  assert.deepEqual(await hops(a), ['You', 'Local network', 'Phone']);
+  assert.deepEqual(await hops(b), ['You', 'Local network', 'Laptop']);
+  assert.match(await a.page.$eval('#path .tell-rest', (e) => e.textContent), /straight between this device and Phone over the local network/);
+  // The time is a round trip the browser measured on the link.
+  await a.page.waitForFunction(() => /^(<1|\d+) ms$/.test(document.querySelector('#path .path-rtt').textContent), { timeout: 15_000 });
+  // It never covers or moves the page sideways.
+  assert.equal(await a.page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+
+  // Bytes move: dashes run out of the sender, and into the receiver. Then they stop.
+  await drop(a, [{ name: 'film.bin', pattern: 24 * 1024 * 1024 }]);
+  await b.page.waitForFunction(() => document.querySelectorAll('#nearby .row').length === 1);
+  await b.page.$eval('#nearby .row .actions .btn:not(.peek)', (button) => button.click());
+  await Promise.all([
+    a.page.waitForFunction(() => document.getElementById('path').matches('.tx:not(.rx)')),
+    b.page.waitForFunction(() => document.getElementById('path').matches('.rx:not(.tx)')),
+  ]);
+  await waitForFile(path.join(b.dir, 'film.bin'), 24 * 1024 * 1024);
+  await Promise.all([a, b].map((d) => d.page.waitForFunction(() => !document.getElementById('path').matches('.tx, .rx'))));
+
+  // A slow link: a file is queued in bursts (2 MB, then a wait while it
+  // leaves). The dashes run for as long as bytes are leaving, not only at the
+  // moment they are queued. Here one burst takes two seconds to leave.
+  const leaving = await a.page.evaluate(async () => {
+    const { mesh } = window.sharerare;
+    const peer = [...mesh.peers.values()].find((p) => p.state === 'connected');
+    const upload = { peerId: peer.id, channel: { bufferedAmount: 2_000_000 } };
+    peer.tx += 2_000_000;
+    mesh.uploads.add(upload);
+    const seen = [];
+    for (let i = 0; i < 20; i++) {
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      upload.channel.bufferedAmount -= 100_000;
+      if (i >= 3) seen.push(document.getElementById('path').matches('.tx:not(.rx)'));
+    }
+    mesh.uploads.delete(upload);
+    return seen;
+  });
+  assert.ok(leaving.every(Boolean), `dashes stopped while bytes were still leaving: ${leaving.map(Number).join('')}`);
+  await a.page.waitForFunction(() => !document.getElementById('path').matches('.tx, .rx'));
+
+  // Two linked devices: a route is the way to one of them, so one has to be picked.
+  const c = await device('Tablet');
+  t.after(() => c.close().catch(() => {})); // closed below, unless something fails first
+  await Promise.all([waitLinked(a, ['Phone', 'Tablet']), waitLinked(c, ['Laptop', 'Phone'])]);
+  await shown(a, false);
+  await pick(a, 'Tablet');
+  await shown(a, true);
+  assert.deepEqual(await hops(a), ['You', 'Local network', 'Tablet']);
+  await pick(a, 'Phone');
+  await a.page.waitForFunction(() => document.querySelector('#path .hop.them .hop-name')?.textContent === 'Phone');
+  await pick(a, 'Phone');
+  await shown(a, false);
+
+  // A link that crosses the internet (the link says which): the edge of each network, and the internet between.
+  await pick(a, 'Tablet');
+  await shown(a, true);
+  await a.page.evaluate(() => {
+    const { mesh } = window.sharerare;
+    [...mesh.peers.values()].find((p) => p.hello?.name === 'Tablet').route = 'internet';
+    mesh.emit('peers');
+  });
+  await a.page.waitForFunction(() => document.querySelectorAll('#path .hop').length === 5);
+  assert.deepEqual(await hops(a), ['You', 'Your network', 'Internet', 'Their network', 'Tablet']);
+  assert.match(await a.page.$eval('#path .tell-rest', (e) => e.textContent), /across the internet/);
+
+  // The device goes: so does the way to it.
+  await c.close();
+  await shown(a, true); // Phone is the only one linked again
+  await a.page.waitForFunction(() => document.querySelector('#path .hop.them .hop-name')?.textContent === 'Phone');
+  assert.deepEqual(a.errors, []);
+  assert.deepEqual(b.errors, []);
+});
+
 test('a device that offers a public address is not dialled, and a link that left the network says nothing', { skip }, async (t) => {
   const { RTCPeerConnection } = await import('node-datachannel/polyfill');
   globalThis.RTCPeerConnection ??= RTCPeerConnection;

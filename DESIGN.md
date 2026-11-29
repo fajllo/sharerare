@@ -15,6 +15,7 @@ These calls were made without a full interview, from "more refined, Linear-style
 
 - Asked for later (28 Nov 2026, after a phone screenshot): "UI is cluttered with text, maybe icons that explain what is going on, more text on hover". Read as: status and empty states were paragraphs, and four of them on one phone screen is a wall. Each is now one line (a "tell"), with the rest behind ⓘ. Then asked for the pairing panel too: its lead, switch notes and footer went the same way. The one fact that stays in plain sight is what a switch gives away ("Paired devices see your public IP").
 - Reported (29 Nov 2026): two phones on mobile data, paired by QR; one showed the other amber, then nothing happened. Internet links were off (the default), so the link could never form, and the page only said "same Wi‑Fi". Now paired devices tell each other through the pairing room whether they allow internet links, and the page says what is missing.
+- Asked for later (29 Nov 2026): "can the path files have to take from one device to the other be visualised somehow?" Read as: the page says "direct" in words, and nothing shows it. So the device strip gets a route line: this device, what is between, the other device, drawn from what the link itself reports. It is a sketch of the route, not a traceroute: a browser can't list every router, so the hops are the ones that are certainly there (the local network, or the edge of each network and the internet between them). Chosen without asking: it is on the page by itself when one device is linked (the common case), and for the picked chip when there are more. If that is one line too many, the other option is "only for a picked chip".
 - Asked for later (28 Nov 2026, same day): "not a fan of the three-row layout" (Nearby, Shared by you and Activity stacked, each with a header, a count of 0 and an empty line). Chosen from three options (sections only when filled, tabs, one merged list): a section is on the page only when something is in it. Tabs cost a tap per look and hide sending from receiving; one merged list meant rethinking "Download all", the filter and the keys.
 
 ## 1. People & moment
@@ -52,7 +53,7 @@ These calls were made without a full interview, from "more refined, Linear-style
 
 Rules:
 - Green, amber and red appear only as link state. They are never decoration. One exception, asked for after a phone test: "Download all / .zip" is tinted green (outline, text, 8% fill), because a grey outline button got lost on a small screen. Green there still means "bytes will move over the link". Nothing else gets the tint.
-- Link lights live on device chips and the wordmark only. File rows carry no dots.
+- Link lights live on device chips and the wordmark only. File rows carry no dots. The route line under the chips is part of the same strip: its wire is a grey hairline, and it turns green only where and while bytes move.
 - A device chip also carries a 14px line glyph for the kind of device: phone, tablet, computer, terminal, or a plain square when it doesn't say. It is drawn in the chip's text colour (never a state colour), so it dims with the chip when the device can't be reached. The kind comes from the device itself (`device` in its hello, checked against the known kinds), or from its name for pages that don't send one.
 - Tells (status and empty lines) start with a 16px line glyph that says what kind of thing is going on, drawn in `--ink-4`, never in a state colour: Wi‑Fi (nothing found yet), the logo's two dots with three points between them (linking) or a slash between them (no link), a tray (linked, nothing shared), a globe (on another network), a magnifier (no matches). One glyph per line, and only on lines that stand alone. File rows still carry none.
 - One bright (white) button on screen at a time: the action of the row under the pointer or focus. Everything else is a quiet outline. The green "Download all / .zip" pair in the Nearby header is tinted, never filled.
@@ -82,6 +83,7 @@ Rules:
   - Leave: the light goes out at once, the glyph leaves the way it came (the lid closes, the phone drops, the tablet turns away, the prompt goes dark), then the chip drops 3px into a blur. 300ms in all, still faster than it arrived.
   - Several chips leaving together each leave from where they stood. Everything that leaves is measured before any of it is lifted out of the flow (rows too).
   - Going unreachable has no motion: the light turns red and the glyph dims. Reduced motion: chips fade, glyphs and the ring don't move.
+- The route line is traced once when it is drawn: the wire runs from this device to the other at a steady pace (320ms) and each hop lands with the spring as the wire reaches it. Everything under the line (the divider, the composer, the sections) slides to make room with the spring, 360ms, and slides back when it goes. While bytes move, dashes with a brighter head run along the wire the way the bytes go: out on a lane just above it, in on a lane just below, so both at once stay readable. They stop 600ms after the last byte. On the sending side a byte counts when it has left the device, not when it was queued: a slow link is fed in bursts, and the dashes must not stop between them. Reduced motion: no trace, and the dashes stand still.
 - Lists use FLIP: when a row arrives or leaves, its neighbours slide to their new place. A second change mid-flight retargets.
 - Only `transform`, `opacity` and (briefly) `filter` are animated.
 - Reduced motion: every movement becomes a short fade. Link lights stop blinking and hold a steady dimmed amber.
@@ -99,6 +101,7 @@ Rules:
 - A section leaves after its last row has finished leaving, and comes in with a 220ms fade while its first row rises. Only the first paint pours.
 - Tells: a status or empty state is one line: glyph, a few words, ⓘ. The rest is a tip under the line (above it when there is no room). With a mouse it opens on hover or keyboard focus of the line after 140ms and leaves with the pointer; a click or a tap toggles it, and it then stays until a tap anywhere, `Esc` or a resize. One tip at a time. The tip is 300px at most, never wider than the window less 12px a side, and enters in 140ms from 4px away, leaves in 110ms. The rest is always in the page for screen readers, so the tip itself is hidden from them.
 - Paired devices with no link get the line that says what to do, in this order: "<device> is on another network" with an "Allow internet link" button (the only button a tell gets, a quiet one, because the fix is one tap here); "Waiting for <device> to allow internet links" (the fix is on the other device: the tip says where); "Can't reach <device> over the internet · Retrying" (both allow it, and the networks block it: the tip suggests the same Wi‑Fi or a hotspot). It stays said through retries. The same-Wi‑Fi advice is only for devices met on the network.
+- The route line sits under the chips: a 27px ring per hop on a hairline, a label under each. The ends are the two devices with their chip glyphs ("You", and the other device's name). Between them, on the local network: one hop, "Local network". Over the internet: "Your network", "Internet", "Their network" (on phones the two network edges keep their ring and lose their label). The middle hop's label carries the round-trip time in mono and the ⓘ: the tip says in a sentence that files go straight between the two devices, encrypted, and that no server carries them. It is shown for the one linked device, or for the picked chip when several are linked; never for a device without a link, because the line under the chips already says why.
 - A tell never repeats another one on screen. Found a device but no link: the line under the chips says "Can't reach …", and nothing below the composer says it again.
 - The filter field always has a hairline frame and a raised fill, so it reads as a field next to the tinted button (it vanished on phones when it only had a frame on focus).
 - Device chips are filters: clicking one narrows Nearby to that device (clicking its name on a row does the same), and "Download all" then reads "Download all from <device>". It always acts on what the list shows. While a batch waits, the same button reads "Cancel N queued".
@@ -121,7 +124,7 @@ Rules:
 ### Share and fetch
 1. Open on two devices on the same network. Each shows the other as a chip: amber blinking while linking, steady green when the direct link is up. A beam sweeps the divider once.
 2. Drop files anywhere. A viewfinder frame closes on the window and names who will see them. "Shared by you" appears and the rows pour into it.
-3. On the other device the rows appear under "Nearby". Download fills a hairline along the row; both devices' link lights flicker with the real throughput.
+3. On the other device the rows appear under "Nearby". Download fills a hairline along the row; both devices' link lights flicker with the real throughput, and dashes run along the route line from the sender to the receiver.
 4. Done: the row flashes once, a check draws itself, the file is saved. "Save again" stays for two minutes.
 
 Failure path: if the sender leaves, its rows leave too and the download reports "The other device disconnected". Retry is the row's action.
@@ -136,6 +139,7 @@ Failure path: if the sender leaves, its rows leave too and the download reports 
 3. **The viewfinder.** Dragging a file over the window brings four corner brackets in from the centre with the snap spring.
 4. **The code settles.** The pairing code resolves character by character when the popover opens.
 6. **Devices arrive as what they are.** The glyph on a chip plays one small true thing when the device shows up, and the reverse when it goes: a lid, a pick-up, a turn, a prompt.
+7. **The route line.** The way to the other device, hop by hop, with the round-trip time. It only moves when bytes do, and in the direction they go.
 5. The logo is the link: two dots and the line between them (`public/icon.svg`). In the top bar it is live: the right dot is the summary light (green if anything is linked, amber while linking or offline, dim when alone), and the left dot and line brighten when linked.
 
 ## 8. Don'ts
@@ -143,6 +147,7 @@ Failure path: if the sender leaves, its rows leave too and the download reports 
 - No colour that isn't link state.
 - No second bright button in view.
 - No dots, badges or icons on rows that repeat what the device strip already says.
+- No hop on the route line that the link didn't report. No provider names, no addresses, no made-up routers.
 - No bounce on errors or on the unreachable state.
 - No header over an empty list, and no "0".
 - No paragraph where a line will do. Nothing important only behind ⓘ: the line itself says what is happening or what to do.

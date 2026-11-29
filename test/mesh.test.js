@@ -3,7 +3,7 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { candidateAddress, candidateAllowed, cleanLabel, cleanText, isLocalAddress, routeOfPair, whyNoLink } from '../public/js/mesh.js';
+import { candidateAddress, candidateAllowed, cleanLabel, cleanText, isLocalAddress, routeOfPair, rttOfPair, whyNoLink } from '../public/js/mesh.js';
 
 const line = (address, typ = 'host') => `candidate:1 1 UDP 2122260223 ${address} 50000 typ ${typ}`;
 
@@ -42,6 +42,14 @@ test('the route a link took: lan, or internet when an end is public', () => {
   assert.equal(routeOfPair(host('2a02:a31a:e13d:4c00::1'), host('2a02:a31a:e13d:4c01::1')), 'internet', 'the next /64 is somewhere else');
   assert.equal(routeOfPair(host('2a02:a31a:e13d:4c00::1'), host('83.12.4.201')), 'internet');
   assert.equal(routeOfPair(undefined, undefined), 'lan');
+});
+
+test('the round trip of a link, in milliseconds, or nothing when the browser does not say', () => {
+  assert.equal(rttOfPair({ currentRoundTripTime: 0.048 }), 48);
+  assert.equal(rttOfPair({ currentRoundTripTime: 0 }), 0, 'two windows on one machine');
+  for (const pair of [undefined, null, {}, { currentRoundTripTime: '0.01' }, { currentRoundTripTime: -1 }, { currentRoundTripTime: NaN }, { currentRoundTripTime: 3600 }]) {
+    assert.equal(rttOfPair(pair), null, JSON.stringify(pair));
+  }
 });
 
 test('names from other devices cannot drive a terminal or reorder text', () => {

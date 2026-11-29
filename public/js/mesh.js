@@ -136,6 +136,14 @@ export function routeOfPair(local, remote) {
   return neighbours ? 'lan' : 'internet';
 }
 
+// How long a round trip over a link takes, in milliseconds, from the route it
+// uses (the browser measures it with its own keep-alive checks). Null when
+// the browser doesn't say, or says something that can't be true.
+export function rttOfPair(pair) {
+  const seconds = pair?.currentRoundTripTime;
+  return typeof seconds === 'number' && seconds >= 0 && seconds < 60 ? seconds * 1000 : null;
+}
+
 const str = (v, max) => (typeof v === 'string' ? v.slice(0, max) : '');
 // Names from other devices end up in a terminal as well as on a page: no
 // control characters (a terminal obeys them) and none that reorder text.
@@ -450,18 +458,36 @@ export class Mesh extends EventTarget {
     return this.wan && this.paired(peer);
   }
 
-  // Which way the bytes go: 'lan' or 'internet' (null if the browser won't
-  // say). Shown on the device chip, and checked before a link is used.
-  async routeOf(pc) {
+  // The route a link uses right now, as the browser reports it: the pair of
+  // addresses it settled on (one at each end), or null.
+  async pairOf(pc) {
     try {
       const stats = await pc.getStats();
       let pair = null;
       stats.forEach((s) => { if (s.type === 'transport' && s.selectedCandidatePairId) pair = stats.get(s.selectedCandidatePairId); });
       if (!pair) stats.forEach((s) => { if (s.type === 'candidate-pair' && s.nominated && s.state === 'succeeded') pair = s; });
-      return pair ? routeOfPair(stats.get(pair.localCandidateId), stats.get(pair.remoteCandidateId)) : null;
+      return pair ? { pair, local: stats.get(pair.localCandidateId), remote: stats.get(pair.remoteCandidateId) } : null;
     } catch {
       return null;
     }
+  }
+
+  // Which way the bytes go: 'lan' or 'internet' (null if the browser won't
+  // say). Shown on the device chip, and checked before a link is used.
+  async routeOf(pc) {
+    const found = await this.pairOf(pc);
+    return found ? routeOfPair(found.local, found.remote) : null;
+  }
+
+  // How long a round trip to a linked device takes now, in ms. Kept on the
+  // peer as `rtt` for the page's route line; null until the browser knows.
+  async measure(peer) {
+    const pc = peer.pc;
+    if (!pc || peer.state !== 'connected') return null;
+    const found = await this.pairOf(pc);
+    if (peer.pc !== pc) return null;
+    peer.rtt = rttOfPair(found?.pair);
+    return peer.rtt;
   }
 
   newPc(peer, sid) {
@@ -498,6 +524,7 @@ export class Mesh extends EventTarget {
     const pc = peer.pc;
     peer.pc = null;
     peer.ctrl = null;
+    peer.rtt = null;
     if (pc) {
       pc.onicecandidate = pc.onconnectionstatechange = pc.ondatachannel = null;
       try { pc.close(); } catch {}

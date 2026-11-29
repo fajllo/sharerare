@@ -35,6 +35,8 @@ const ICONS = {
   info: 'M10 17.5a7.5 7.5 0 1 0 0-15 7.5 7.5 0 0 0 0 15ZM10 9.25v4.25M10 6.5h.01',
   search: 'm14.5 14.5 3 3M9 15.5a6.5 6.5 0 1 1 0-13 6.5 6.5 0 0 1 0 13Z',
   globe: 'M10 17.5a7.5 7.5 0 1 0 0-15 7.5 7.5 0 0 0 0 15ZM2.5 10h15M10 2.5c2 2.2 3 4.7 3 7.5s-1 5.3-3 7.5c-2-2.2-3-4.7-3-7.5s1-5.3 3-7.5Z',
+  // A box with its lights and an antenna: the local network, or the edge of one.
+  router: 'M4 10.5h12a1.5 1.5 0 0 1 1.5 1.5v2.5A1.5 1.5 0 0 1 16 16H4a1.5 1.5 0 0 1-1.5-1.5V12A1.5 1.5 0 0 1 4 10.5ZM5.75 13.25h.01M8.5 13.25h.01M13.75 10.5V5.75M11.6 4.4a3.05 3.05 0 0 1 4.3 0',
   wifi: 'M10 15.5h.01M7.5 13a3.5 3.5 0 0 1 5 0M5 10.5a7 7 0 0 1 10 0M2.6 8a10.5 10.5 0 0 1 14.8 0',
   inbox: 'M3.5 11.5 5.7 5.3a1.2 1.2 0 0 1 1.1-.8h6.4a1.2 1.2 0 0 1 1.1.8l2.2 6.2m-13 0v3A1.5 1.5 0 0 0 5 16h10a1.5 1.5 0 0 0 1.5-1.5v-3m-13 0h3.75l.75 1.75h4l.75-1.75h3.75',
   // The logo's two devices, with the line between them still being made, or broken.
@@ -582,10 +584,132 @@ function renderDevices() {
       const overNet = p.state === 'connected' && p.route === 'internet';
       node.querySelector('.route').textContent = overNet ? 'internet' : '';
       const link = p.state === 'connected' ? (overNet ? 'Linked directly over the internet' : 'Linked directly on this network') : p.state === 'connecting' ? 'Linking…' : "Can't reach this device directly";
-      chip.title = `${KIND_LABEL[kind]}. ${link}. ${only === p.id ? 'Showing only this device. Click to show all.' : 'Click to show only what this device shares.'}`;
+      chip.title = `${KIND_LABEL[kind]}. ${link}. ${only === p.id ? 'Showing only this device. Click to show all.' : 'Click to show only what this device shares, and the route to it.'}`;
     },
   });
   justLinked.clear();
+}
+
+// ----- the route line: the way bytes take to a linked device, hop by hop
+// Drawn from what the link itself reports (mesh.js): whether it stays on the
+// local network or crosses the internet, and how long a round trip takes. It
+// is a sketch of that route, not a list of every router on it. Shown for the
+// picked device, or for the only one that is linked.
+const HOPS = {
+  lan: [{ glyph: 'router', label: 'Local network', mid: true }],
+  internet: [{ glyph: 'router', label: 'Your network' }, { glyph: 'globe', label: 'Internet', mid: true }, { glyph: 'router', label: 'Their network' }],
+  direct: [{ glyph: 'link', label: 'Direct link', mid: true }], // the browser won't say which way
+};
+const PATH_REST = {
+  lan: (who) => `Files travel straight between this device and ${who} over the local network, encrypted. They don’t leave it, and no server carries them.`,
+  internet: (who) => `Files travel straight between this device and ${who} across the internet, encrypted. Routers pass them on. No server stores or relays them.`,
+  direct: (who) => `Files travel straight between this device and ${who}, encrypted. No server carries them.`,
+};
+const fmtRtt = (ms) => (ms == null ? '' : ms < 1 ? '<1 ms' : `${Math.round(ms)} ms`);
+
+function pathPeer() {
+  const picked = only && mesh.peers.get(only);
+  if (picked) return picked.state === 'connected' ? picked : null;
+  const live = linked();
+  return live.length === 1 ? live[0] : null;
+}
+
+// Returns true when the line came or went, so what is under it can slide.
+function renderPath() {
+  const box = $('path');
+  const peer = pathPeer();
+  if (!peer) {
+    if (box.hidden) return false;
+    box.hidden = true;
+    box.classList.remove('tx', 'rx');
+    setSignature(box, '', () => []);
+    return true;
+  }
+  const came = box.hidden;
+  box.hidden = false;
+  const route = HOPS[peer.route] ? peer.route : 'direct';
+  const sig = `${peer.id}:${route}`;
+  const fresh = box._sig !== sig;
+  box.dataset.route = route;
+  setSignature(box, sig, () => {
+    const hops = [{ cls: 'me', label: 'You' }, ...HOPS[route].map((h) => ({ ...h, cls: h.mid ? 'mid' : 'edge' })), { cls: 'them' }];
+    return [
+      el('div', { class: 'path-line' },
+        el('i', { class: 'path-wire', 'aria-hidden': 'true' }, el('b', { class: 'flow out' }), el('b', { class: 'flow in' })),
+        hops.map((h, i) => {
+          const hop = el('span', { class: `hop ${h.cls}` },
+            el('i', { class: 'hop-node', 'aria-hidden': 'true' }, h.glyph && icon(h.glyph)),
+            // The middle hop's label is the tell: what the route is, the time, and the rest behind (i).
+            el('span', { class: `hop-label${h.mid ? ' tell' : ''}` }, el('span', { class: 'hop-name' }, h.label), h.mid && [
+              el('span', { class: 'path-rtt' }),
+              el('button', { class: 'tell-more', type: 'button', 'aria-label': 'More about this route', 'aria-describedby': 'path-rest', 'aria-expanded': 'false' }, icon('info')),
+              el('span', { class: 'tell-rest', id: 'path-rest' })]));
+          hop.style.setProperty('--at', (i / (hops.length - 1)).toFixed(2)); // how far along the line: when it lands
+          return hop;
+        })),
+    ];
+  });
+  // The ends are the two devices, drawn as on their chips.
+  const kinds = { me: me.kind, them: kindOf(peer.hello) };
+  for (const [end, kind] of Object.entries(kinds)) {
+    const node = box.querySelector(`.hop.${end} .hop-node`);
+    if (node.dataset.device !== kind) { node.dataset.device = kind; node.replaceChildren(deviceGlyph(kind)); }
+  }
+  const who = peerName(peer);
+  box.querySelector('.hop.them .hop-name').textContent = who;
+  box.querySelector('.tell-rest').textContent = `${PATH_REST[route](who)} The time is one round trip.`;
+  box.setAttribute('aria-label', `Route to ${who}`);
+  box.querySelector('.path-rtt').textContent = fmtRtt(peer.rtt);
+  if (fresh) {
+    // Traced once, from this device to the other, when it is first drawn.
+    once(box, 'trace', 1000);
+    pathFlow.id = null;
+    measurePath();
+  }
+  return came;
+}
+
+// The line, and whatever sits under it, makes room with one slide.
+function renderPathSliding() {
+  const anchor = $('composer');
+  const from = anchor.getBoundingClientRect().top;
+  if (!renderPath() || reduced()) return;
+  const movers = document.querySelectorAll('#devices-hint, #beam, .app > .composer, .app > .group, .app > .foot');
+  for (const node of movers) for (const anim of node.getAnimations()) if (anim.id === 'make-room') anim.cancel();
+  const dy = from - anchor.getBoundingClientRect().top;
+  if (Math.abs(dy) < 0.5) return;
+  for (const node of movers) {
+    node.animate([{ transform: `translateY(${dy}px)` }, { transform: 'none' }], { duration: 360, easing: SPRING }).id = 'make-room';
+  }
+}
+
+// How long a round trip takes, asked of the link every two seconds while the
+// line is on the page.
+function measurePath() {
+  const peer = !$('path').hidden && !document.hidden && pathPeer();
+  if (!peer) return;
+  mesh.measure(peer).then(() => {
+    const rtt = $('path').querySelector('.path-rtt');
+    if (rtt && pathPeer() === peer) rtt.textContent = fmtRtt(peer.rtt);
+  });
+}
+setInterval(measurePath, 2000);
+
+// Dashes run along the line while bytes move, the way they are going: out on
+// the upper lane, in on the lower. Sampled with the link lights.
+const pathFlow = { id: null, rx: 0, tx: 0, rxAt: -1e9, txAt: -1e9 };
+function tickPath() {
+  const box = $('path');
+  const peer = box.hidden ? null : pathPeer();
+  if (!peer) return;
+  const now = performance.now();
+  if (pathFlow.id !== peer.id) Object.assign(pathFlow, { id: peer.id, rx: peer.rx, tx: peer.tx, rxAt: -1e9, txAt: -1e9 });
+  if (peer.rx > pathFlow.rx) pathFlow.rxAt = now;
+  if (peer.tx > pathFlow.tx) pathFlow.txAt = now;
+  pathFlow.rx = peer.rx;
+  pathFlow.tx = peer.tx;
+  box.classList.toggle('rx', now - pathFlow.rxAt < 600);
+  box.classList.toggle('tx', now - pathFlow.txAt < 600);
 }
 
 // Narrow "Nearby" to one device (click its chip, or its name on a row). Again to clear.
@@ -926,6 +1050,7 @@ function render() {
       renderMine();
       renderStatus();
     });
+    renderPathSliding();
     // A tip never outlives the line it explains.
     if (tipState.host && (!tipState.host.isConnected || !tipState.host.offsetParent)) closeTip();
   });
@@ -947,6 +1072,7 @@ setInterval(() => {
   const brand = $('brand-led');
   if (any) brand.style.opacity = String(0.35 + Math.random() * 0.65);
   else if (brand.style.opacity) brand.style.opacity = '';
+  tickPath();
 }, 100);
 
 // ---------- mesh events ----------

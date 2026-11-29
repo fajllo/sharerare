@@ -1,6 +1,6 @@
 {
   "name": "sharerare",
-  "version": "0.2.1",
+  "version": "0.2.2",
   "description": "Send files between devices on the same network, from the terminal. Direct, device to device: the files never touch a server. Works with the Sharerare web app.",
   "keywords": [
     "file-sharing",

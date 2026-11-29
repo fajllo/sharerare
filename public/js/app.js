@@ -2,6 +2,7 @@ import { Mesh, randomId, randomCode, isCode, whyNoLink } from './mesh.js';
 import { flip, reconcile, tick, scramble, popIn, popOut, enter, enterDevice, leaveDevice, once, typeIn, reduced, EASE_IN, EASE_OUT, SPRING } from './motion.js';
 import { GLYPHS, KIND_LABEL, kindOf, ownKind } from './device.js';
 import { qrSVG } from './qr.js';
+import { fmtRtt, routeHops } from './route.js';
 import { buildZip, cleanSegment, EntrySink, uniquePath } from './zip.js';
 import { previewKind, renderPreview } from './preview.js';
 
@@ -90,10 +91,15 @@ function openTip(host, pinned) {
   const box = host.getBoundingClientRect();
   const width = tip.offsetWidth;
   const height = tip.offsetHeight;
-  const below = box.bottom + 6 + height <= innerHeight - edge || box.top - 6 - height < edge;
-  const left = Math.max(edge, Math.min(box.left, document.documentElement.clientWidth - width - edge));
+  // A hop on the route line: clear of the whole line, and centred on the hop.
+  const line = host.closest('.path')?.getBoundingClientRect();
+  const top = line?.top ?? box.top;
+  const bottom = line?.bottom ?? box.bottom;
+  const below = bottom + 6 + height <= innerHeight - edge || top - 6 - height < edge;
+  const wanted = line ? box.left + box.width / 2 - width / 2 : box.left;
+  const left = Math.max(edge, Math.min(wanted, document.documentElement.clientWidth - width - edge));
   tip.style.left = `${left + scrollX}px`;
-  tip.style.top = `${(below ? box.bottom + 6 : box.top - 6 - height) + scrollY}px`;
+  tip.style.top = `${(below ? bottom + 6 : top - 6 - height) + scrollY}px`;
   tip.classList.toggle('up', !below);
   tip.classList.add('on');
 }
@@ -143,7 +149,12 @@ addEventListener('focusin', (e) => {
 addEventListener('focusout', (e) => {
   if (tipState.host && !tipState.pinned && tellOf(e.target) === tipState.host) closeTip();
 });
-addEventListener('resize', closeTip);
+addEventListener('resize', () => {
+  closeTip();
+  // Out of sight it still has a place: left where it was, it would hold a
+  // narrower window wide. Moved once it has faded.
+  setTimeout(() => { if (!tipState.host) tip.style.left = '0px'; }, 200);
+});
 // The tip is placed once. It lets go when its line scrolls inside a panel.
 addEventListener('scroll', (e) => {
   if (tipState.host && (e.target !== document || tipState.host.closest('.pop'))) closeTip();
@@ -591,28 +602,25 @@ function renderDevices() {
 }
 
 // ----- the route line: the way bytes take to a linked device, hop by hop
-// Drawn from what the link itself reports (mesh.js): whether it stays on the
-// local network or crosses the internet, and how long a round trip takes. It
-// is a sketch of that route, not a list of every router on it. Shown for the
+// Drawn from what the link itself reports (mesh.js, linkFacts) and worded in
+// route.js: who is at each hop, its address where the browser gives one, the
+// round trip, the protocol and the encryption, and how much each end has sent.
+// It is a sketch of the route, not a list of every router on it. Shown for the
 // picked device, or for the only one that is linked.
-const HOPS = {
-  lan: [{ glyph: 'router', label: 'Local network', mid: true }],
-  internet: [{ glyph: 'router', label: 'Your network' }, { glyph: 'globe', label: 'Internet', mid: true }, { glyph: 'router', label: 'Their network' }],
-  direct: [{ glyph: 'link', label: 'Direct link', mid: true }], // the browser won't say which way
-};
-const PATH_REST = {
-  lan: (who) => `Files travel straight between this device and ${who} over the local network, encrypted. They don’t leave it, and no server carries them.`,
-  internet: (who) => `Files travel straight between this device and ${who} across the internet, encrypted. Routers pass them on. No server stores or relays them.`,
-  direct: (who) => `Files travel straight between this device and ${who}, encrypted. No server carries them.`,
-};
-const fmtRtt = (ms) => (ms == null ? '' : ms < 1 ? '<1 ms' : `${Math.round(ms)} ms`);
-
 function pathPeer() {
   const picked = only && mesh.peers.get(only);
   if (picked) return picked.state === 'connected' ? picked : null;
   const live = linked();
   return live.length === 1 ? live[0] : null;
 }
+
+const hopsOf = (peer) => routeHops({
+  route: peer.route,
+  facts: peer.facts,
+  me: { net: mesh.net, sent: mesh.sentTo(peer) },
+  them: { name: peerName(peer), kindLabel: KIND_LABEL[kindOf(peer.hello)], net: peer.hello?.net, via: peer.hello?.via, sent: peer.rx },
+}, fmtSize);
+const setText = (node, text) => { if (node && node.textContent !== text) node.textContent = text; };
 
 // Returns true when the line came or went, so what is under it can slide.
 function renderPath() {
@@ -627,39 +635,36 @@ function renderPath() {
   }
   const came = box.hidden;
   box.hidden = false;
-  const route = HOPS[peer.route] ? peer.route : 'direct';
+  const route = peer.route === 'lan' || peer.route === 'internet' ? peer.route : 'direct'; // or the browser won't say
   const sig = `${peer.id}:${route}`;
   const fresh = box._sig !== sig;
   box.dataset.route = route;
-  setSignature(box, sig, () => {
-    const hops = [{ cls: 'me', label: 'You' }, ...HOPS[route].map((h) => ({ ...h, cls: h.mid ? 'mid' : 'edge' })), { cls: 'them' }];
-    return [
-      el('div', { class: 'path-line' },
-        el('i', { class: 'path-wire', 'aria-hidden': 'true' }, el('b', { class: 'flow out' }), el('b', { class: 'flow in' })),
-        hops.map((h, i) => {
-          const hop = el('span', { class: `hop ${h.cls}` },
-            el('i', { class: 'hop-node', 'aria-hidden': 'true' }, h.glyph && icon(h.glyph)),
-            // The middle hop's label is the tell: what the route is, the time, and the rest behind (i).
-            el('span', { class: `hop-label${h.mid ? ' tell' : ''}` }, el('span', { class: 'hop-name' }, h.label), h.mid && [
-              el('span', { class: 'path-rtt' }),
-              el('button', { class: 'tell-more', type: 'button', 'aria-label': 'More about this route', 'aria-describedby': 'path-rest', 'aria-expanded': 'false' }, icon('info')),
-              el('span', { class: 'tell-rest', id: 'path-rest' })]));
-          hop.style.setProperty('--at', (i / (hops.length - 1)).toFixed(2)); // how far along the line: when it lands
-          return hop;
-        })),
-    ];
-  });
+  const hops = hopsOf(peer);
+  setSignature(box, sig, () => [
+    el('div', { class: 'path-line' },
+      el('i', { class: 'path-wire', 'aria-hidden': 'true' }, el('b', { class: 'flow out' }), el('b', { class: 'flow in' })),
+      hops.map((h, i) => {
+        // Every hop is a tell: its ring is the button, its name and a line of
+        // data are under it, and the rest (what the name stands for, the full
+        // address) is behind it.
+        const hop = el('span', { class: `hop ${h.cls} tell` },
+          el('button', { class: 'hop-node tell-more', type: 'button', 'aria-describedby': `hop-rest-${i}`, 'aria-expanded': 'false' }, h.glyph && icon(h.glyph)),
+          el('span', { class: 'hop-label' },
+            el('span', { class: 'hop-line' }, el('span', { class: 'hop-name' }), h.cls === 'mid' && [el('span', { class: 'path-rtt' }), icon('info', 'hop-more')]),
+            el('span', { class: 'hop-data' })),
+          el('span', { class: 'tell-rest', id: `hop-rest-${i}` }));
+        hop.style.setProperty('--at', (i / (hops.length - 1)).toFixed(2)); // how far along the line: when it lands
+        return hop;
+      })),
+  ]);
   // The ends are the two devices, drawn as on their chips.
   const kinds = { me: me.kind, them: kindOf(peer.hello) };
   for (const [end, kind] of Object.entries(kinds)) {
     const node = box.querySelector(`.hop.${end} .hop-node`);
     if (node.dataset.device !== kind) { node.dataset.device = kind; node.replaceChildren(deviceGlyph(kind)); }
   }
-  const who = peerName(peer);
-  box.querySelector('.hop.them .hop-name').textContent = who;
-  box.querySelector('.tell-rest').textContent = `${PATH_REST[route](who)} The time is one round trip.`;
-  box.setAttribute('aria-label', `Route to ${who}`);
-  box.querySelector('.path-rtt').textContent = fmtRtt(peer.rtt);
+  box.setAttribute('aria-label', `Route to ${peerName(peer)}`);
+  paintPath(peer, hops);
   if (fresh) {
     // Traced once, from this device to the other, when it is first drawn.
     once(box, 'trace', 1000);
@@ -667,6 +672,26 @@ function renderPath() {
     measurePath();
   }
   return came;
+}
+
+// The words and numbers on the line. They change while the line stays: a
+// provider's name arrives, an address is learnt, a count goes up.
+function paintPath(peer, hops = hopsOf(peer)) {
+  const box = $('path');
+  const nodes = box.querySelectorAll('.hop');
+  if (nodes.length !== hops.length) return;
+  hops.forEach((h, i) => {
+    const node = nodes[i];
+    setText(node.querySelector('.hop-name'), h.name);
+    const data = node.querySelector('.hop-data');
+    data.dataset.still = h.data;
+    if (!data.dataset.live) setText(data, h.data);
+    setText(node.querySelector('.tell-rest'), h.rest);
+    node.querySelector('.tell-more').setAttribute('aria-label', `${h.name}: more`);
+  });
+  setText(box.querySelector('.path-rtt'), fmtRtt(peer.rtt));
+  // An open tip keeps up with the hop it explains.
+  if (tipState.host && box.contains(tipState.host)) setText(tip, tipState.host.querySelector('.tell-rest').textContent);
 }
 
 // The line, and whatever sits under it, makes room with one slide.
@@ -683,14 +708,13 @@ function renderPathSliding() {
   }
 }
 
-// How long a round trip takes, asked of the link every two seconds while the
-// line is on the page.
+// What the link reports (round trip, addresses, protocol), asked of it every
+// two seconds while the line is on the page.
 function measurePath() {
   const peer = !$('path').hidden && !document.hidden && pathPeer();
   if (!peer) return;
   mesh.measure(peer).then(() => {
-    const rtt = $('path').querySelector('.path-rtt');
-    if (rtt && pathPeer() === peer) rtt.textContent = fmtRtt(peer.rtt);
+    if (!$('path').hidden && pathPeer() === peer) paintPath(peer);
   });
 }
 setInterval(measurePath, 2000);
@@ -700,20 +724,41 @@ setInterval(measurePath, 2000);
 // has left this device (mesh.sentTo), not what was queued: on a slow link the
 // queue is filled in a burst every second or two, and the dashes would stop
 // between bursts while the file is still going out.
-const pathFlow = { id: null, rx: 0, tx: 0, rxAt: -1e9, txAt: -1e9 };
+// While they run, the middle hop's line of data gives way to the speed, each
+// way, over the last second.
+const pathFlow = { id: null, rx: 0, tx: 0, rxAt: -1e9, txAt: -1e9, past: [], ticks: 0 };
 function tickPath() {
   const box = $('path');
   const peer = box.hidden ? null : pathPeer();
   if (!peer) return;
   const now = performance.now();
   const tx = mesh.sentTo(peer);
-  if (pathFlow.id !== peer.id) Object.assign(pathFlow, { id: peer.id, rx: peer.rx, tx, rxAt: -1e9, txAt: -1e9 });
+  if (pathFlow.id !== peer.id) Object.assign(pathFlow, { id: peer.id, rx: peer.rx, tx, rxAt: -1e9, txAt: -1e9, past: [], ticks: 0 });
   if (peer.rx > pathFlow.rx) pathFlow.rxAt = now;
   if (tx > pathFlow.tx) pathFlow.txAt = now;
   pathFlow.rx = peer.rx;
   pathFlow.tx = tx;
-  box.classList.toggle('rx', now - pathFlow.rxAt < 600);
-  box.classList.toggle('tx', now - pathFlow.txAt < 600);
+  const rxOn = now - pathFlow.rxAt < 600;
+  const txOn = now - pathFlow.txAt < 600;
+  box.classList.toggle('rx', rxOn);
+  box.classList.toggle('tx', txOn);
+  pathFlow.past.push([now, peer.rx, tx]);
+  if (pathFlow.past.length > 11) pathFlow.past.shift();
+  const data = box.querySelector('.hop.mid .hop-data');
+  if (!data) return;
+  if (rxOn || txOn) {
+    // A number that changes ten times a second can't be read: twice a second.
+    if (data.dataset.live && pathFlow.ticks++ % 5) return;
+    const [then, rxThen, txThen] = pathFlow.past[0];
+    const seconds = Math.max(100, now - then) / 1000;
+    const speed = (bytes) => `${fmtSize(bytes / seconds)}/s`;
+    data.dataset.live = '1';
+    setText(data, [txOn && `↑ ${speed(tx - txThen)}`, rxOn && `↓ ${speed(peer.rx - rxThen)}`].filter(Boolean).join('  '));
+  } else if (data.dataset.live) {
+    delete data.dataset.live;
+    pathFlow.ticks = 0;
+    setText(data, data.dataset.still || '');
+  }
 }
 
 // Narrow "Nearby" to one device (click its chip, or its name on a row). Again to clear.

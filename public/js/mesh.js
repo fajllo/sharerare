@@ -144,6 +144,38 @@ export function rttOfPair(pair) {
   return typeof seconds === 'number' && seconds >= 0 && seconds < 60 ? seconds * 1000 : null;
 }
 
+// What a link says about itself, for the page's route line: the address at
+// each end (when the browser gives one: it keeps local ones to itself), how
+// each end was reached, the protocol and the encryption. Everything here comes
+// from the browser's own report of the route in use, never from the other
+// device, and anything that isn't what it should be is left out.
+const DTLS = { FEFD: 'DTLS 1.2', FEFC: 'DTLS 1.3' };
+const NETWORKS = { wifi: 'Wi‑Fi', ethernet: 'Ethernet', cellular: 'Mobile data', vpn: 'VPN' };
+function endOfLink(candidate) {
+  const raw = typeof candidate?.address === 'string' ? bare(candidate.address) : '';
+  const address = isIPv4(raw) || isIPv6(raw) ? raw : null;
+  return {
+    address,
+    port: address && Number.isInteger(candidate.port) && candidate.port > 0 && candidate.port < 65536 ? candidate.port : null,
+    public: address ? !isLocalAddress(address) : null,
+    // 'host' is the device's own address; the others are the address its network gave it
+    behindNat: ['srflx', 'prflx'].includes(candidate?.candidateType),
+    network: NETWORKS[candidate?.networkType] ?? null,
+  };
+}
+export function linkFacts(found) {
+  const protocol = String(found?.local?.protocol || '').toLowerCase();
+  const cipher = String(found?.transport?.dtlsCipher || '');
+  return {
+    rtt: rttOfPair(found?.pair),
+    protocol: protocol === 'udp' || protocol === 'tcp' ? protocol.toUpperCase() : null,
+    tls: DTLS[found?.transport?.tlsVersion] ?? null,
+    cipher: /^[A-Z0-9_]{4,60}$/.test(cipher) ? cipher : null,
+    local: endOfLink(found?.local),
+    remote: endOfLink(found?.remote),
+  };
+}
+
 const str = (v, max) => (typeof v === 'string' ? v.slice(0, max) : '');
 // Names from other devices end up in a terminal as well as on a page: no
 // control characters (a terminal obeys them) and none that reorder text.
@@ -380,7 +412,8 @@ export class Mesh extends EventTarget {
   }
 
   helloMessage() {
-    return { t: 'hello', ...this.getHello(), net: this.net?.id };
+    // `via` is the provider's name, as the pairing service told this device.
+    return { t: 'hello', ...this.getHello(), net: this.net?.id, via: this.net?.via || undefined };
   }
 
   roomJoin(id, room) {
@@ -464,9 +497,10 @@ export class Mesh extends EventTarget {
     try {
       const stats = await pc.getStats();
       let pair = null;
-      stats.forEach((s) => { if (s.type === 'transport' && s.selectedCandidatePairId) pair = stats.get(s.selectedCandidatePairId); });
+      let transport = null;
+      stats.forEach((s) => { if (s.type === 'transport' && s.selectedCandidatePairId) { transport = s; pair = stats.get(s.selectedCandidatePairId); } });
       if (!pair) stats.forEach((s) => { if (s.type === 'candidate-pair' && s.nominated && s.state === 'succeeded') pair = s; });
-      return pair ? { pair, local: stats.get(pair.localCandidateId), remote: stats.get(pair.remoteCandidateId) } : null;
+      return pair ? { pair, transport, local: stats.get(pair.localCandidateId), remote: stats.get(pair.remoteCandidateId) } : null;
     } catch {
       return null;
     }
@@ -479,14 +513,16 @@ export class Mesh extends EventTarget {
     return found ? routeOfPair(found.local, found.remote) : null;
   }
 
-  // How long a round trip to a linked device takes now, in ms. Kept on the
-  // peer as `rtt` for the page's route line; null until the browser knows.
+  // What a live link reports now (linkFacts): the round trip in ms, the
+  // addresses, the protocol, the encryption. Kept on the peer as `facts` (and
+  // the round trip as `rtt`) for the page's route line; null until known.
   async measure(peer) {
     const pc = peer.pc;
     if (!pc || peer.state !== 'connected') return null;
     const found = await this.pairOf(pc);
     if (peer.pc !== pc) return null;
-    peer.rtt = rttOfPair(found?.pair);
+    peer.facts = linkFacts(found);
+    peer.rtt = peer.facts.rtt;
     return peer.rtt;
   }
 
@@ -535,6 +571,7 @@ export class Mesh extends EventTarget {
     peer.pc = null;
     peer.ctrl = null;
     peer.rtt = null;
+    peer.facts = null;
     if (pc) {
       pc.onicecandidate = pc.onconnectionstatechange = pc.ondatachannel = null;
       try { pc.close(); } catch {}
@@ -656,6 +693,7 @@ export class Mesh extends EventTarget {
           name: cleanLabel(msg.name, 40) || 'Unnamed device',
           device: cleanLabel(msg.device, 20),
           net: /^[A-Z2-9]{4}$/.test(msg.net) ? msg.net : null,
+          via: cleanLabel(msg.via, 60), // what it says its provider is: a label, not a fact
           tcp: msg.tcp === 1, // can take files over a direct TLS socket (cli/fast.js)
         };
         this.emit('peers');

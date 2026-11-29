@@ -644,9 +644,21 @@ test('the route line: the way to a linked device hop by hop, and dashes while by
   await Promise.all([shown(a, true), shown(b, true)]);
   assert.deepEqual(await hops(a), ['You', 'Local network', 'Phone']);
   assert.deepEqual(await hops(b), ['You', 'Local network', 'Laptop']);
-  assert.match(await a.page.$eval('#path .tell-rest', (e) => e.textContent), /straight between this device and Phone over the local network/);
+  const rest = (d, hop) => d.page.$eval(`#path .hop.${hop} .tell-rest`, (e) => e.textContent);
+  const data = (d, hop) => d.page.$eval(`#path .hop.${hop} .hop-data`, (e) => e.textContent);
+  assert.match(await rest(a, 'mid'), /straight between this device and Phone over the local network/);
   // The time is a round trip the browser measured on the link.
   await a.page.waitForFunction(() => /^(<1|\d+) ms$/.test(document.querySelector('#path .path-rtt').textContent), { timeout: 15_000 });
+  // Under each hop, what is known about it, and nothing made up: the network's
+  // label, the protocol and the encryption the link itself reports.
+  assert.match(await data(a, 'mid'), /^[A-HJ-NP-Z2-9]{4} · UDP · DTLS 1\.[23]$/);
+  assert.match(await rest(a, 'mid'), /One round trip takes (<1|\d+) ms\. The link runs over UDP, encrypted with DTLS 1\.[23] \(TLS_[A-Z0-9_]+\)\.$/);
+  // Each ring is a button with the rest behind it.
+  await a.page.click('#path .hop.them .hop-node');
+  await a.page.waitForFunction(() => document.querySelector('.tip.on')?.textContent.startsWith('Phone: computer.'));
+  assert.equal(await a.page.$eval('#path .hop.them .hop-node', (e) => `${e.getAttribute('aria-label')} ${e.getAttribute('aria-expanded')}`), 'Phone: more true');
+  await a.page.keyboard.press('Escape');
+  await a.page.waitForFunction(() => !document.querySelector('.tip.on'));
   // It never covers or moves the page sideways.
   assert.equal(await a.page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
 
@@ -657,9 +669,16 @@ test('the route line: the way to a linked device hop by hop, and dashes while by
   await Promise.all([
     a.page.waitForFunction(() => document.getElementById('path').matches('.tx:not(.rx)')),
     b.page.waitForFunction(() => document.getElementById('path').matches('.rx:not(.tx)')),
+    // While they run, the middle hop gives the speed, the way the bytes go.
+    a.page.waitForFunction(() => /^↑ [\d.]+ (B|KB|MB)\/s$/.test(document.querySelector('#path .hop.mid .hop-data').textContent)),
+    b.page.waitForFunction(() => /^↓ [\d.]+ (B|KB|MB)\/s$/.test(document.querySelector('#path .hop.mid .hop-data').textContent)),
   ]);
   await waitForFile(path.join(b.dir, 'film.bin'), 24 * 1024 * 1024);
   await Promise.all([a, b].map((d) => d.page.waitForFunction(() => !document.getElementById('path').matches('.tx, .rx'))));
+  // Then the line is back to what the link is, and each end says how much it has sent.
+  await a.page.waitForFunction(() => /UDP/.test(document.querySelector('#path .hop.mid .hop-data').textContent));
+  await a.page.waitForFunction(() => /Sent to Phone: 24 MB\.$/.test(document.querySelector('#path .hop.me .tell-rest').textContent));
+  await b.page.waitForFunction(() => /Sent to you: 24 MB\.$/.test(document.querySelector('#path .hop.them .tell-rest').textContent));
 
   // A slow link: a file is queued in bursts (2 MB, then a wait while it
   // leaves). The dashes run for as long as bytes are leaving, not only at the
@@ -704,8 +723,30 @@ test('the route line: the way to a linked device hop by hop, and dashes while by
     mesh.emit('peers');
   });
   await a.page.waitForFunction(() => document.querySelectorAll('#path .hop').length === 5);
+  // Each network goes by its provider's name: this one's from the pairing service, the other from that device's hello.
+  assert.deepEqual(await hops(a), ['You', 'local dev server', 'Internet', 'local dev server', 'Tablet']);
+  assert.match(await rest(a, 'mid'), /across the internet/);
+  // A network nobody named keeps plain words. An address is shown only where
+  // the link reports one, and a public one is said to be visible to the other device.
+  await a.page.evaluate(() => {
+    const { mesh } = window.sharerare;
+    const peer = [...mesh.peers.values()].find((p) => p.hello?.name === 'Tablet');
+    mesh.measure = async () => null; // the link here is local: stand in for what it would report across the internet
+    mesh.net = { ...mesh.net, via: null };
+    peer.hello = { ...peer.hello, via: '', net: 'ZM4T' };
+    peer.facts = {
+      rtt: 81, protocol: 'UDP', tls: 'DTLS 1.3', cipher: 'TLS_AES_128_GCM_SHA256',
+      local: { address: '83.24.117.206', port: 61022, public: true, behindNat: true, network: null },
+      remote: { address: '2a00:f41:1c8a:22b0:d5a:6e1f:90aa:b3e4', port: 49152, public: true, behindNat: false, network: null },
+    };
+    mesh.emit('peers');
+  });
+  await a.page.waitForFunction(() => document.querySelector('#path .hop.edge .hop-name').textContent === 'Your network');
   assert.deepEqual(await hops(a), ['You', 'Your network', 'Internet', 'Their network', 'Tablet']);
-  assert.match(await a.page.$eval('#path .tell-rest', (e) => e.textContent), /across the internet/);
+  assert.deepEqual(await a.page.$$eval('#path .hop-data', (els) => els.map((e) => e.textContent)), ['', '83.24.117.206', 'UDP · DTLS 1.3', '2a00:f41:…:b3e4', '']);
+  assert.match(await a.page.$$eval('#path .hop.edge .tell-rest', (els) => els[0].textContent), /Your public address on this link is 83\.24\.117\.206, port 61022\. Tablet can see it\.$/);
+  assert.match(await a.page.$$eval('#path .hop.edge .tell-rest', (els) => els[1].textContent), /which the pairing service calls ZM4T\. Its public address on this link is 2a00:f41:1c8a:22b0:d5a:6e1f:90aa:b3e4, port 49152\.$/);
+  assert.equal(await a.page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
 
   // The device goes: so does the way to it.
   await c.close();

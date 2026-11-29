@@ -780,6 +780,20 @@ test('pairing form rejects bad codes with a clear reason', { skip }, async (t) =
   await a.page.type('#join-input', own);
   await a.page.keyboard.press('Enter');
   assert.match(await a.page.$eval('#join-error', (e) => e.textContent), /own code/);
+
+  // The QR goes full screen and back; Esc puts it away, then closes the panel.
+  await a.page.click('#qr');
+  await a.page.waitForSelector('#qr-full:not([hidden]) svg');
+  assert.equal(await a.page.$eval('#qr-full-code', (e) => e.textContent.replace(' ', '')), own);
+  await a.page.keyboard.press('Escape');
+  await a.page.waitForSelector('#qr-full[hidden]');
+  assert.equal(await a.page.$eval('#pair', (e) => e.hidden), false, 'the panel stays');
+  await a.page.click('#qr');
+  await a.page.waitForSelector('#qr-full:not([hidden])');
+  await a.page.mouse.click(10, 10);
+  await a.page.waitForSelector('#qr-full[hidden]');
+  assert.equal(await a.page.$eval('#pair', (e) => e.hidden), false, 'a tap on the full-screen QR is not a tap outside the panel');
+
   await a.page.keyboard.press('Escape');
   await a.page.waitForSelector('#pair[hidden]');
 });

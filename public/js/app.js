@@ -1,5 +1,5 @@
 import { Mesh, randomId, randomCode, isCode } from './mesh.js';
-import { flip, reconcile, tick, scramble, popIn, popOut, enter, enterDevice, leaveDevice, once, typeIn, reduced, EASE_IN } from './motion.js';
+import { flip, reconcile, tick, scramble, popIn, popOut, enter, enterDevice, leaveDevice, once, typeIn, reduced, EASE_IN, EASE_OUT, SPRING } from './motion.js';
 import { GLYPHS, KIND_LABEL, kindOf, ownKind } from './device.js';
 import { renderSVG } from '../vendor/uqr.js';
 import { buildZip, cleanSegment, EntrySink, uniquePath } from './zip.js';
@@ -1063,6 +1063,7 @@ function openPair() {
 function closePair() {
   if (pair.hidden) return;
   if (tipState.host && pair.contains(tipState.host)) closeTip();
+  if (!qrFull.hidden) closeQrFull();
   $('pair-scrim').hidden = true;
   popOut(pair);
   pairBtn.setAttribute('aria-expanded', 'false');
@@ -1070,8 +1071,71 @@ function closePair() {
 pairBtn.addEventListener('click', () => (pair.hidden ? openPair() : closePair()));
 $('pair-close').addEventListener('click', () => { closePair(); pairBtn.focus({ focusVisible: false }); });
 addEventListener('pointerdown', (e) => {
-  if (!pair.hidden && !pair.contains(e.target) && !pairBtn.contains(e.target) && !tip.contains(e.target) && !e.target.closest('.empty')) closePair();
+  if (!pair.hidden && !pair.contains(e.target) && !pairBtn.contains(e.target) && !tip.contains(e.target) && qrFull.hidden && !e.target.closest('.empty')) closePair();
 });
+
+// The QR code, full screen: easier to scan from across a desk, and the screen
+// stays on while it is up. It grows out of the panel's QR and goes back into it.
+const qrFull = $('qr-full');
+const qrBig = $('qr-full-qr');
+let qrClosing = false;
+let wakeLock = null;
+const keepAwake = () => navigator.wakeLock?.request('screen').then((lock) => { wakeLock = lock; }).catch(() => {});
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible' && !qrFull.hidden && !qrClosing) keepAwake();
+});
+// From the panel's QR to the big one: a translate and a scale, nothing else.
+function qrTravel(from, to) {
+  return `translate(${from.left - to.left}px, ${from.top - to.top}px) scale(${from.width / to.width})`;
+}
+function openQrFull() {
+  if (!qrFull.hidden) return;
+  closeTip();
+  qrBig.innerHTML = renderSVG(pairLink(), { border: 0, ecc: 'M' }); // SVG generated locally from our own link
+  $('qr-full-code').textContent = prettyCode(myCode);
+  const from = $('qr').getBoundingClientRect();
+  qrFull.hidden = false;
+  document.documentElement.classList.add('viewing');
+  const to = qrBig.getBoundingClientRect();
+  const bg = qrFull.querySelector('.qr-full-bg');
+  const rest = [qrFull.querySelector('.qr-full-caption'), $('qr-full-close')];
+  if (reduced() || !to.width || !from.width) {
+    qrFull.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 120 });
+  } else {
+    bg.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 180, easing: EASE_OUT });
+    qrBig.animate([{ transform: qrTravel(from, to) }, { transform: 'none' }], { duration: 420, easing: SPRING });
+    for (const el of rest) el.animate([{ opacity: 0, transform: 'translateY(6px)' }, { opacity: 1, transform: 'none' }], { duration: 260, delay: 160, easing: EASE_OUT, fill: 'backwards' });
+  }
+  $('qr-full-close').focus({ focusVisible: false });
+  keepAwake();
+}
+function closeQrFull() {
+  if (qrFull.hidden || qrClosing) return;
+  qrClosing = true;
+  wakeLock?.release().catch(() => {});
+  wakeLock = null;
+  const done = () => {
+    qrClosing = false;
+    qrFull.hidden = true;
+    for (const el of qrFull.querySelectorAll('*')) for (const anim of el.getAnimations()) anim.cancel();
+    if (viewerEl.hidden) document.documentElement.classList.remove('viewing');
+    if (!pair.hidden) $('qr').focus({ focusVisible: false });
+  };
+  const to = $('qr').getBoundingClientRect();
+  const from = qrBig.getBoundingClientRect();
+  if (reduced() || pair.hidden || !to.width || !from.width) {
+    qrFull.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 120 }).finished.then(done, done);
+    return;
+  }
+  // Faster than it came: the big QR shrinks back into the panel as the page shows through.
+  const opts = { duration: 240, easing: EASE_IN, fill: 'forwards' };
+  qrFull.querySelector('.qr-full-bg').animate([{ opacity: 1 }, { opacity: 0 }], opts);
+  for (const el of [qrFull.querySelector('.qr-full-caption'), $('qr-full-close')]) el.animate([{ opacity: 1 }, { opacity: 0 }], { ...opts, duration: 120 });
+  qrBig.animate([{ transform: 'none' }, { transform: qrTravel(to, from) }], opts).finished.then(done, done);
+}
+$('qr').addEventListener('click', openQrFull);
+// A tap anywhere puts it away: the code, the page around it, or the ×.
+qrFull.addEventListener('click', closeQrFull);
 $('copy-link').addEventListener('click', async (e) => {
   const ok = await copyText(pairLink());
   const button = e.currentTarget;
@@ -1232,6 +1296,11 @@ renderLog();
 
 addEventListener('keydown', (e) => {
   if (e.key === 'Escape' && tipState.host) { closeTip(); return; }
+  if (!qrFull.hidden) {
+    // Esc puts the QR away and leaves the panel open. Focus stays on the × meanwhile.
+    if (e.key === 'Escape') { e.preventDefault(); closeQrFull(); } else if (e.key === 'Tab') e.preventDefault();
+    return;
+  }
   const typing = e.target.closest?.('input, textarea');
   if (!viewerEl.hidden) {
     if (e.key === 'Escape' || (e.key === ' ' && !typing)) { e.preventDefault(); closeViewer(); }

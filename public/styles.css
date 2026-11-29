@@ -168,6 +168,10 @@ button.chip:active { transform: scale(.97); }
 }
 .devices-hint { margin: 10px 0 0; min-height: 20px; color: var(--ink-3); font-size: 12.5px; }
 .devices-hint:empty { display: none; }
+/* a line, and when there is something to do about it here, the one button that does it */
+.devices-hint:has(.hint-action) { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; }
+.hint-action { gap: 6px; }
+.hint-action svg { width: 14px; height: 14px; color: var(--ink-3); }
 .devices-hint .link { color: var(--ink-2); }
 /* one sweep along the divider when a link comes up */
 .beam { position: absolute; left: 0; right: 0; bottom: -1px; height: 1px; overflow: hidden; pointer-events: none; }
@@ -357,7 +361,10 @@ button.from:hover { color: var(--ink); }
 .pop p { margin: 0; }
 .pop-lead { color: var(--ink-3); font-size: 12.5px; }
 .pair-main { display: flex; align-items: center; gap: 16px; margin: 14px 0; }
-.qr { width: 112px; height: 112px; flex: none; padding: 7px; border-radius: 9px; background: #fff; }
+.qr { display: block; width: 112px; height: 112px; flex: none; padding: 7px; border: 0; border-radius: 9px; background: #fff; cursor: zoom-in; transition: transform var(--t-micro) var(--ease-out); }
+@media (hover: hover) { .qr:hover { transform: scale(1.03); } }
+.qr:active { transform: scale(.97); }
+.qr:focus-visible { outline-offset: 3px; border-radius: 9px; }
 .qr svg { width: 100%; height: 100%; display: block; stroke: none; }
 .pair-code { display: grid; gap: 6px; justify-items: start; min-width: 0; }
 .label, .join label { font-size: 11.5px; color: var(--ink-4); }
@@ -393,6 +400,25 @@ button.from:hover { color: var(--ink); }
 .pop-net > small { display: block; margin-top: 4px; }
 .pop-net:last-child { padding-bottom: 0; }
 .pop > .switch-row:last-child { padding-bottom: 0; }
+
+/* ---------- the QR code, full screen ----------
+   As large as the window allows, on the page background, with the code under
+   it. A tap anywhere puts it back into the panel. */
+.qr-full {
+  position: fixed; inset: 0; z-index: 36; display: grid; place-items: center; align-content: center; gap: 22px;
+  padding: max(64px, env(safe-area-inset-top)) 16px max(32px, env(safe-area-inset-bottom)); cursor: zoom-out;
+}
+.qr-full[hidden] { display: none; }
+.qr-full-bg { position: absolute; inset: 0; background: var(--bg); }
+.qr-full-qr {
+  position: relative; width: min(88vw, calc(100dvh - 220px), 520px); min-width: 200px; aspect-ratio: 1; padding: 9%; /* about 4 modules of quiet zone */
+  border-radius: 18px; background: #fff; transform-origin: 0 0;
+}
+.qr-full-qr svg { display: block; width: 100%; height: 100%; stroke: none; }
+.qr-full-caption { position: relative; margin: 0; display: grid; justify-items: center; gap: 6px; color: var(--ink-3); font-size: 13px; }
+.qr-full-caption .code { font-size: 26px; }
+.qr-full-close { position: absolute; top: max(12px, env(safe-area-inset-top)); right: 12px; width: 40px; height: 40px; }
+.qr-full-close svg { width: 16px; height: 16px; }
 
 /* ---------- drop frame: a viewfinder closes on the window ---------- */
 .frame { position: fixed; inset: 0; z-index: 30; display: grid; place-items: center; pointer-events: none; opacity: 0; background: rgba(8, 9, 10, .86); transition: opacity 140ms var(--ease-in); }

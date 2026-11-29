@@ -90,7 +90,7 @@
     </div>
     <p class="pop-lead"><span class="tell"><span class="tell-text">Scan it or type the code on the other device.</span><button class="tell-more" type="button" aria-label="More about this" aria-describedby="pair-rest" aria-expanded="false"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 17.5a7.5 7.5 0 1 0 0-15 7.5 7.5 0 0 0 0 15ZM10 9.25v4.25M10 6.5h.01"/></svg></button><span class="tell-rest" id="pair-rest">Devices on the same Wi‑Fi usually appear by themselves. This is for one that doesn't. Pairing only introduces the devices: files always travel directly between them.</span></span></p>
     <div class="pair-main">
-      <div class="qr" id="qr" aria-hidden="true"></div>
+      <button class="qr" id="qr" type="button" aria-label="Show the QR code full screen" title="Full screen"></button>
       <div class="pair-code">
         <span class="label">Your code</span>
         <output class="code" id="code" aria-live="polite"></output>
@@ -128,6 +128,12 @@
     </p>
   </div>
 
+  <div class="qr-full" id="qr-full" role="dialog" aria-modal="true" aria-label="Pairing QR code" hidden>
+    <i class="qr-full-bg"></i>
+    <button class="btn icon qr-full-close" id="qr-full-close" type="button" aria-label="Close" title="Close (Esc)"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M5 5l10 10M15 5 5 15"/></svg></button>
+    <div class="qr-full-qr" id="qr-full-qr"></div>
+    <p class="qr-full-caption"><output class="code" id="qr-full-code"></output><span>Scan it on the other device</span></p>
+  </div>
   <div class="frame" id="frame" aria-hidden="true">
     <i class="c tl"></i><i class="c tr"></i><i class="c bl"></i><i class="c br"></i>
     <p id="frame-label">Release to share</p>

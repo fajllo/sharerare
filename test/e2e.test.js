@@ -808,6 +808,20 @@ test('pairing form rejects bad codes with a clear reason', { skip }, async (t) =
   await a.page.type('#join-input', own);
   await a.page.keyboard.press('Enter');
   assert.match(await a.page.$eval('#join-error', (e) => e.textContent), /own code/);
+
+  // The QR goes full screen and back; Esc puts it away, then closes the panel.
+  await a.page.click('#qr');
+  await a.page.waitForSelector('#qr-full:not([hidden]) svg');
+  assert.equal(await a.page.$eval('#qr-full-code', (e) => e.textContent.replace(' ', '')), own);
+  await a.page.keyboard.press('Escape');
+  await a.page.waitForSelector('#qr-full[hidden]');
+  assert.equal(await a.page.$eval('#pair', (e) => e.hidden), false, 'the panel stays');
+  await a.page.click('#qr');
+  await a.page.waitForSelector('#qr-full:not([hidden])');
+  await a.page.mouse.click(10, 10);
+  await a.page.waitForSelector('#qr-full[hidden]');
+  assert.equal(await a.page.$eval('#pair', (e) => e.hidden), false, 'a tap on the full-screen QR is not a tap outside the panel');
+
   await a.page.keyboard.press('Escape');
   await a.page.waitForSelector('#pair[hidden]');
 });
@@ -838,12 +852,14 @@ test('unreachable devices: hidden when only the network is shared, shown when pa
   t.after(() => paired.close());
   await a.page.waitForFunction((id) => document.querySelector(`#devices li[data-key="${id}"] .led.wait`), {}, 'y'.repeat(24));
   await a.page.waitForFunction(() => document.querySelector('#devices .led.bad'), { timeout: 20_000 });
-  assert.match(await a.page.$eval('#devices-hint .tell-text', (e) => e.textContent), /^Can't reach .+ · Retrying$/);
-  // What to do about it is one tap away, and always there for screen readers.
-  assert.match(await a.page.$eval('#devices-hint .tell-rest', (e) => e.textContent), /same Wi‑Fi/);
+  // Paired and out of reach, with internet links off here: say so, and offer the switch.
+  assert.match(await a.page.$eval('#devices-hint .tell-text', (e) => e.textContent), /^Can't reach .+$/);
+  assert.equal(await a.page.$eval('#devices-hint .hint-action', (e) => e.textContent), 'Allow internet link');
+  // Why is one tap away, and always there for screen readers.
+  assert.match(await a.page.$eval('#devices-hint .tell-rest', (e) => e.textContent), /both have to allow it/);
   assert.equal(await a.page.$eval('.tip', (e) => e.classList.contains('on')), false);
   await a.page.click('#devices-hint .tell-more');
-  assert.match(await a.page.$eval('.tip.on', (e) => e.textContent), /same Wi‑Fi/);
+  assert.match(await a.page.$eval('.tip.on', (e) => e.textContent), /both have to allow it/);
   assert.equal(await a.page.$eval('#devices-hint .tell-more', (e) => e.getAttribute('aria-expanded')), 'true');
   await a.page.keyboard.press('Escape');
   assert.equal(await a.page.$eval('.tip', (e) => e.classList.contains('on')), false);
@@ -854,4 +870,60 @@ test('unreachable devices: hidden when only the network is shared, shown when pa
 
   paired.close();
   await a.page.waitForFunction(() => document.querySelectorAll('#devices li').length === 2 && !document.querySelector('#devices-hint').textContent);
+});
+
+test('paired devices on different networks tell each other what is missing; a stranger is told nothing', { skip }, async (t) => {
+  // Two signaling-only clients: one behind the same address (a stranger), one
+  // that opened our pairing code and says it is on another network.
+  const listen = async (url) => {
+    const socket = new WebSocket(url);
+    const got = [];
+    socket.onmessage = (e) => { const msg = JSON.parse(e.data); if (msg.t === 'signal') got.push(msg.data); };
+    await new Promise((r) => { socket.onopen = r; });
+    t.after(() => socket.close());
+    return { socket, got, about: () => got.filter((d) => d.about).map((d) => d.about) };
+  };
+  const stranger = await listen(`${dev.ws}/ws?peer=${'z'.repeat(24)}`);
+  const a = await device('Laptop');
+  t.after(() => a.close());
+  const me = await a.page.evaluate(() => window.sharerare.mesh.id);
+  const code = await a.page.evaluate(() => localStorage.getItem('sr-code'));
+  const phone = await listen(`${dev.ws}/ws?peer=${'y'.repeat(24)}&room=${code}`);
+  const say = (from, about) => from.socket.send(JSON.stringify({ t: 'signal', to: me, data: { about } }));
+  const hint = () => a.page.$eval('#devices-hint', (e) => e.querySelector('.tell-text')?.textContent ?? '');
+  const hintIs = (re, timeout = 5000) => a.page.waitForFunction((src) => new RegExp(src).test(document.querySelector('#devices-hint .tell-text')?.textContent ?? ''), { timeout }, re.source);
+
+  // The page introduces itself to the paired device, before any link, and to nobody else.
+  await a.page.waitForFunction(() => window.sharerare.mesh.peers.has('y'.repeat(24)) && window.sharerare.mesh.peers.has('z'.repeat(24)) && window.sharerare.mesh.net);
+  for (let i = 0; i < 40 && !phone.about().length; i++) await sleep(50);
+  assert.equal(phone.about()[0].wan, false);
+  assert.match(phone.about()[0].net, /^[A-HJ-NP-Z2-9]{4}$/);
+
+  // Another network, and internet links are off here: said at once, with the fix.
+  say(phone, { wan: false, net: 'ZZZZ' });
+  await hintIs(/is on another network$/);
+  assert.equal(await a.page.$eval('#devices-hint .hint-action', (e) => e.textContent), 'Allow internet link');
+  assert.doesNotMatch(await a.page.$eval('#nearby-empty', (e) => (e.hidden ? '' : e.textContent)), /Linking to/, 'it can not link as things stand');
+
+  // One tap allows it here, the other side is told, and now it is their turn.
+  await a.page.click('#devices-hint .hint-action');
+  await hintIs(/^Waiting for .+ to allow internet links$/);
+  assert.equal(await a.page.$eval('#wan', (e) => e.checked), true, 'the switch in the panel follows');
+  for (let i = 0; i < 40 && !phone.about().some((x) => x.wan); i++) await sleep(50);
+  assert.equal(phone.about().at(-1).wan, true);
+
+  // They allow it too: it tries, and when no direct path exists it says so and keeps saying it.
+  say(phone, { wan: true, net: 'ZZZZ' });
+  await a.page.waitForFunction(() => !/Waiting for/.test(document.querySelector('#devices-hint').textContent));
+  await hintIs(/over the internet · Retrying$/, 30_000);
+  await sleep(1500);
+  assert.match(await hint(), /over the internet · Retrying$/);
+
+  // What a device says about itself is read only from a paired device, and only in the expected shape.
+  say(stranger, { wan: true, net: 'ZZZZ' });
+  say(phone, { wan: 'yes', net: '<b>x</b>' });
+  await a.page.waitForFunction(() => window.sharerare.mesh.peers.get('y'.repeat(24)).about.wan === false);
+  assert.deepEqual(await a.page.evaluate(() => [window.sharerare.mesh.peers.get('y'.repeat(24)).about, window.sharerare.mesh.peers.get('z'.repeat(24)).about ?? null]), [{ wan: false, net: null }, null]);
+  assert.deepEqual(stranger.about(), [], 'the stranger was told nothing');
+  assert.deepEqual(a.errors, []);
 });

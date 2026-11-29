@@ -3,7 +3,7 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { candidateAddress, candidateAllowed, cleanLabel, cleanText, isLocalAddress, routeOfPair } from '../public/js/mesh.js';
+import { candidateAddress, candidateAllowed, cleanLabel, cleanText, isLocalAddress, routeOfPair, whyNoLink } from '../public/js/mesh.js';
 
 const line = (address, typ = 'host') => `candidate:1 1 UDP 2122260223 ${address} 50000 typ ${typ}`;
 
@@ -55,4 +55,23 @@ test('names from other devices cannot drive a terminal or reorder text', () => {
   // A note keeps its lines and tabs, and loses the rest.
   assert.equal(cleanText('one\n\ttwo\r\nthree\x1b[2J\x07', 100), 'one\n\ttwo\nthree[2J');
   assert.equal(cleanText(null, 100), '');
+});
+
+test('why a device has no link: what the page tells the person to do', () => {
+  const here = (wan) => ({ wan, net: 'AAAA' });
+  const peer = (state, about, paired = true) => ({ state, paired, about });
+  // Two phones on mobile data, paired by code: different networks.
+  assert.equal(whyNoLink(peer('connecting', { wan: false, net: 'BBBB' }), here(false)), 'allow', 'said at once, no point waiting');
+  assert.equal(whyNoLink(peer('connecting', { wan: false, net: 'BBBB' }), here(true)), 'theirs');
+  assert.equal(whyNoLink(peer('connecting', { wan: true, net: 'BBBB' }), here(true)), null, 'both allow it: let it try');
+  assert.equal(whyNoLink(peer('unreachable', { wan: true, net: 'BBBB' }), here(true)), 'carrier');
+  assert.equal(whyNoLink({ ...peer('connecting', { wan: true, net: 'BBBB' }), tried: true }, here(true)), 'carrier', 'still said while it retries');
+  // The same network: give the local link its chance first.
+  assert.equal(whyNoLink(peer('connecting', { wan: false, net: 'AAAA' }), here(false)), null);
+  assert.equal(whyNoLink(peer('unreachable', { wan: false, net: 'AAAA' }), here(false)), 'allow', 'one carrier address for two phones looks like one network');
+  // Not paired, or an older page that says nothing about itself.
+  assert.equal(whyNoLink(peer('unreachable', null, false), here(true)), 'lan');
+  assert.equal(whyNoLink(peer('unreachable', null), here(true)), 'lan');
+  assert.equal(whyNoLink(peer('unreachable', null), here(false)), 'allow');
+  assert.equal(whyNoLink(peer('connected', { wan: false, net: 'BBBB' }), here(false)), null);
 });

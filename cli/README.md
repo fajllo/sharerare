@@ -51,7 +51,7 @@ sharerare get --all --code K7M2QX
 
 ## Over the internet (opt-in)
 
-By default links only form on the local network: no STUN or TURN server is used, so a device can't be reached from outside it. With `--internet`, a device you paired with that has "Allow links over the internet" turned on can link to you directly across networks. Each side then learns the other's public IP address. Bytes still go device to device; there is no relay, so this fails on networks that block direct connections (common on mobile data).
+By default links only form on the local network: no STUN or TURN server is used, so a device can't be reached from outside it. With `--internet`, a device you paired with that has "Allow links over the internet" turned on can link to you directly across networks. Each side then learns the other's public IP address. Devices you paired with are told, through the pairing service, whether `--internet` is on and which network label this machine has, so a phone can say what is missing instead of only failing. Bytes still go device to device; there is no relay, so this fails on networks that block direct connections (common on mobile data).
 
 ## Faster between two terminals
 

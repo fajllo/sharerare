@@ -1,4 +1,4 @@
-import { Mesh, randomId, randomCode, isCode } from './mesh.js';
+import { Mesh, randomId, randomCode, isCode, whyNoLink } from './mesh.js';
 import { flip, reconcile, tick, scramble, popIn, popOut, enter, enterDevice, leaveDevice, once, typeIn, reduced, EASE_IN, EASE_OUT, SPRING } from './motion.js';
 import { GLYPHS, KIND_LABEL, kindOf, ownKind } from './device.js';
 import { renderSVG } from '../vendor/uqr.js';
@@ -240,6 +240,8 @@ const linked = () => [...mesh.peers.values()].filter((p) => p.state === 'connect
 // mobile data that is usually a stranger behind the same carrier address.
 const worthShowing = (p) => p.state === 'connected' || p.linked || mesh.paired(p);
 const shownPeers = () => [...mesh.peers.values()].filter(worthShowing);
+// Why a shown device has no link yet (see whyNoLink in mesh.js).
+const whyNot = (p) => whyNoLink({ state: p.state, paired: mesh.paired(p), about: p.about, tried: p.retry > 0 }, { wan, net: mesh.net?.id });
 
 // ---------- toasts ----------
 
@@ -723,7 +725,7 @@ function renderNearby() {
   const empty = $('nearby-empty');
   const peers = shownPeers();
   const live = peers.filter((p) => p.state === 'connected');
-  const linking = peers.filter((p) => p.state === 'connecting');
+  const linking = peers.filter((p) => p.state === 'connecting' && !whyNot(p));
   const names = (list) => (list.length === 1 ? peerName(list[0]) : `${list.length} devices`);
   empty.hidden = shown.length > 0;
   if (shown.length) return;
@@ -845,7 +847,6 @@ $('get-zip').addEventListener('click', () => (zipJob ? clearQueue() : zipAll(sho
 function renderStatus() {
   const peers = shownPeers();
   const live = peers.filter((p) => p.state === 'connected');
-  const lost = peers.filter((p) => p.state === 'unreachable');
   const brand = $('brand-led');
   brand.className = `led ${!mesh.online && !live.length ? 'wait' : live.length ? 'on' : peers.length ? 'wait' : ''}`;
   $('bar-status').textContent = !mesh.online
@@ -857,8 +858,34 @@ function renderStatus() {
   // came in through a pairing code and would never show up by themselves.
   const apart = live.filter((p) => p.hello?.net && mesh.net && p.hello.net !== mesh.net.id);
   const hint = $('devices-hint');
-  if (lost.length) {
-    const who = lost.length === 1 ? peerName(lost[0]) : `${lost.length} devices`;
+  // The most useful thing to say about devices without a link, in this order:
+  // something to do here, something to do there, then what can't be helped.
+  const reasons = peers.map((p) => [p, whyNot(p)]).filter(([, why]) => why);
+  const pick = (why) => reasons.filter(([, w]) => w === why).map(([p]) => p);
+  const names = (list) => (list.length === 1 ? peerName(list[0]) : `${list.length} devices`);
+  const allow = pick('allow');
+  const theirs = pick('theirs');
+  const carrier = pick('carrier');
+  const lan = pick('lan');
+  if (allow.length) {
+    const who = names(allow);
+    const apartNow = allow.some((p) => p.state !== 'unreachable');
+    setSignature(hint, `allow:${who}:${apartNow}`, () => [tell(apartNow ? 'globe' : 'nolink',
+      el('strong', {}, apartNow ? `${who} ${allow.length === 1 ? 'is' : 'are'} on another network` : `Can't reach ${who}`),
+      'Devices on different networks, like two phones on mobile data, can only link over the internet, and both have to allow it. Each then learns the other’s public IP. Files still go straight between the devices.'),
+    el('button', { class: 'btn sm hint-action', type: 'button', onclick: () => setWan(true) }, icon('globe'), 'Allow internet link')]);
+  } else if (theirs.length) {
+    const who = names(theirs);
+    setSignature(hint, `theirs:${who}`, () => [tell('globe',
+      [el('strong', {}, `Waiting for ${who}`), el('span', { class: 'dim' }, ' to allow internet links')],
+      `On ${theirs.length === 1 ? who : 'each of them'}: Pair a device → turn on “Allow links over the internet”. It links by itself once that is on.`)]);
+  } else if (carrier.length) {
+    const who = names(carrier);
+    setSignature(hint, `carrier:${who}`, () => [tell('nolink',
+      [el('strong', {}, `Can't reach ${who} over the internet`), el('span', { class: 'dim' }, ' · Retrying')],
+      'The networks between you block a direct link. Mobile data often does. Join the same Wi‑Fi, or turn on a hotspot on one phone and join it from the other.')]);
+  } else if (lan.length) {
+    const who = names(lan);
     setSignature(hint, `lost:${who}`, () => [tell('nolink',
       [el('strong', {}, `Can't reach ${who}`), el('span', { class: 'dim' }, ' · Retrying')],
       'Check that both devices are on the same Wi‑Fi. Guest networks often block direct links.')]);
@@ -1206,12 +1233,15 @@ $('unpair').addEventListener('click', () => {
   toast('Unpaired. This device has a new code.');
 });
 
-$('wan').addEventListener('change', (e) => {
-  wan = e.target.checked;
-  store.set('sr-wan', wan ? '1' : '0');
-  mesh.setWan(wan);
-  toast(wan ? 'Paired devices that allow it too can link over the internet' : 'Links stay on this network');
-});
+function setWan(on) {
+  wan = on;
+  $('wan').checked = on;
+  store.set('sr-wan', on ? '1' : '0');
+  mesh.setWan(on);
+  toast(on ? 'Paired devices that allow it too can link over the internet' : 'Links stay on this network');
+  render();
+}
+$('wan').addEventListener('change', (e) => setWan(e.target.checked));
 
 // ---------- activity: who downloaded what ----------
 //

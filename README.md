@@ -56,7 +56,7 @@ The page is public: anyone can open it, and each visitor sees only devices on th
 | With "Allow links over the internet" on: Cloudflare's STUN server sees your public address | |
 | A random id per tab | File names and sizes |
 | WebRTC connection setup data (SDP, ICE candidates) | Device names |
-| | Text notes and links you share |
+| Between devices paired by code: whether each allows internet links, and its network label | Text notes and links you share |
 
 ### Why transfers stay on the local network
 
@@ -67,6 +67,8 @@ By default there is **no STUN and no TURN server** (`ICE_SERVERS = []` in [publi
 - Only devices **paired by code**, never strangers who merely share your public address.
 - Only when **both** devices have it on. Each side asks a STUN server (`stun.cloudflare.com`) for its own public address, which is then shared with the other side, so each learns the other's public IP.
 - Still **direct**: STUN only tells a device its public address; the bytes go device to device, encrypted. There is no TURN relay, so when no direct path exists (common on mobile data, where carriers put many phones behind one address) the link fails as before.
+
+Paired devices tell each other, through the pairing room and before any link, whether they allow internet links and which network they are on. So when two phones on mobile data are paired, the page says at once what is missing ("Allow internet link" here, or "Waiting for … to allow internet links"), instead of trying for a while and then suggesting Wi‑Fi. When both allow it and the link still fails, it says that mobile data often blocks direct links, and suggests the same Wi‑Fi or a hotspot from one phone.
 
 On the same network the local route still wins, because WebRTC prefers it. A device chip says "· internet" when a link leaves the local network. The command-line client stays LAN-only.
 

@@ -168,6 +168,10 @@ button.chip:active { transform: scale(.97); }
 }
 .devices-hint { margin: 10px 0 0; min-height: 20px; color: var(--ink-3); font-size: 12.5px; }
 .devices-hint:empty { display: none; }
+/* a line, and when there is something to do about it here, the one button that does it */
+.devices-hint:has(.hint-action) { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; }
+.hint-action { gap: 6px; }
+.hint-action svg { width: 14px; height: 14px; color: var(--ink-3); }
 .devices-hint .link { color: var(--ink-2); }
 /* one sweep along the divider when a link comes up */
 .beam { position: absolute; left: 0; right: 0; bottom: -1px; height: 1px; overflow: hidden; pointer-events: none; }

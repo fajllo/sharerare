@@ -89,6 +89,31 @@ export function candidateAllowed(line, { internet = false } = {}) {
   return address !== null && (internet || isLocalAddress(address));
 }
 
+// Why a paired device has no link, in words the page can act on. Two devices
+// on different networks (two phones on mobile data, say) can only link over
+// the internet, and only when both allow it.
+//   'allow'   this device doesn't allow internet links (and needs to)
+//   'theirs'  this one does, the other doesn't (yet)
+//   'carrier' both do, and it still fails: no direct path (common on mobile
+//             data, where carriers put phones behind a shared address)
+//   'lan'     not paired, or nothing known about the other side: the old
+//             same-Wi-Fi advice
+//   null      nothing wrong yet (linked, or still trying on the same network)
+// `about` is what the other device said through the pairing room ({ wan, net }),
+// `tried` whether an attempt to link has failed since anything changed.
+export function whyNoLink({ state, paired, about, tried = false }, { wan, net }) {
+  if (state === 'connected') return null;
+  const apart = !!(about?.net && net && about.net !== net);
+  // On the same network a link can still come up by itself: wait for it to fail.
+  if (!apart && state !== 'unreachable') return null;
+  if (!paired) return 'lan';
+  if (!wan) return 'allow';
+  if (about && !about.wan) return 'theirs';
+  // Stays said while it retries: the next try goes the same way.
+  if (about?.wan) return state === 'unreachable' || tried ? 'carrier' : null;
+  return state === 'unreachable' ? 'lan' : null; // an older page that says nothing
+}
+
 const hextets = (a) => {
   const [head, tail] = a.split('::');
   const h = head ? head.split(':') : [];
@@ -334,8 +359,16 @@ export class Mesh extends EventTarget {
     this.split = split;
     if (changed) {
       this.broadcast(this.helloMessage());
+      for (const peer of this.peers.values()) this.tellAbout(peer);
       this.emit('signal');
     }
+  }
+
+  // Through the pairing room, before any link: whether this device allows
+  // internet links, and the network the pairing service sees it on. Only to
+  // paired devices; a stranger behind the same address learns nothing.
+  tellAbout(peer) {
+    if (this.paired(peer)) this.signalTo(peer, { about: { wan: this.wan, net: this.net?.id ?? null } });
   }
 
   helloMessage() {
@@ -364,10 +397,13 @@ export class Mesh extends EventTarget {
       };
       this.peers.set(id, peer);
       this.emit('peers');
+      this.tellAbout(peer);
       if (peer.initiator) this.connect(peer);
       else this.armTimeout(peer);
     } else {
+      const fresh = !peer.rooms.has(room);
       peer.rooms.add(room);
+      if (fresh && room !== '') this.tellAbout(peer);
       if (peer.state === 'unreachable' && peer.initiator) this.connect(peer);
     }
     return peer;
@@ -398,6 +434,7 @@ export class Mesh extends EventTarget {
     this.wan = on;
     for (const peer of this.peers.values()) {
       if (!this.paired(peer)) continue;
+      this.tellAbout(peer);
       if (on && peer.state !== 'connected') {
         // Try again now that an internet route is allowed.
         peer.retry = 0;
@@ -490,6 +527,20 @@ export class Mesh extends EventTarget {
   }
 
   async onRtcSignal(peer, data) {
+    if (data.about && typeof data.about === 'object') {
+      if (!this.paired(peer)) return; // only paired devices say this, and only to us
+      const before = peer.about;
+      peer.about = { wan: data.about.wan === true, net: typeof data.about.net === 'string' && /^[A-Z2-9]{4}$/.test(data.about.net) ? data.about.net : null };
+      // The first word from them: answer, so they know about us too.
+      if (!before) this.tellAbout(peer);
+      // They just allowed internet links, and so do we: try again now.
+      if (peer.about.wan && !before?.wan && this.internetOk(peer) && peer.state !== 'connected') {
+        peer.retry = 0;
+        if (peer.initiator && peer.state !== 'connecting') this.connect(peer);
+      }
+      this.emit('peers');
+      return;
+    }
     // Addresses the other side offers are untrusted: keep the local ones.
     const filter = { internet: this.internetOk(peer) };
     if (data.candidate && !candidateAllowed(data.candidate.candidate, filter)) return;

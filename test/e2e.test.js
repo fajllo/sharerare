@@ -824,12 +824,14 @@ test('unreachable devices: hidden when only the network is shared, shown when pa
   t.after(() => paired.close());
   await a.page.waitForFunction((id) => document.querySelector(`#devices li[data-key="${id}"] .led.wait`), {}, 'y'.repeat(24));
   await a.page.waitForFunction(() => document.querySelector('#devices .led.bad'), { timeout: 20_000 });
-  assert.match(await a.page.$eval('#devices-hint .tell-text', (e) => e.textContent), /^Can't reach .+ · Retrying$/);
-  // What to do about it is one tap away, and always there for screen readers.
-  assert.match(await a.page.$eval('#devices-hint .tell-rest', (e) => e.textContent), /same Wi‑Fi/);
+  // Paired and out of reach, with internet links off here: say so, and offer the switch.
+  assert.match(await a.page.$eval('#devices-hint .tell-text', (e) => e.textContent), /^Can't reach .+$/);
+  assert.equal(await a.page.$eval('#devices-hint .hint-action', (e) => e.textContent), 'Allow internet link');
+  // Why is one tap away, and always there for screen readers.
+  assert.match(await a.page.$eval('#devices-hint .tell-rest', (e) => e.textContent), /both have to allow it/);
   assert.equal(await a.page.$eval('.tip', (e) => e.classList.contains('on')), false);
   await a.page.click('#devices-hint .tell-more');
-  assert.match(await a.page.$eval('.tip.on', (e) => e.textContent), /same Wi‑Fi/);
+  assert.match(await a.page.$eval('.tip.on', (e) => e.textContent), /both have to allow it/);
   assert.equal(await a.page.$eval('#devices-hint .tell-more', (e) => e.getAttribute('aria-expanded')), 'true');
   await a.page.keyboard.press('Escape');
   assert.equal(await a.page.$eval('.tip', (e) => e.classList.contains('on')), false);

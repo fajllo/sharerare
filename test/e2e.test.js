@@ -562,6 +562,34 @@ test('when a device leaves, its files vanish from the others', { skip }, async (
   assert.match(await b.page.$eval('#nearby-empty', (e) => e.textContent), /Open Sharerare on another device on this Wi‑Fi/);
 });
 
+test('a section comes in once: nothing on the page replays its entrance, a new section fades in', { skip }, async (t) => {
+  const a = await device('Laptop');
+  t.after(() => a.close());
+  // Count entrances from the very first frame.
+  await a.page.evaluateOnNewDocument(() => {
+    window.entrances = {};
+    document.addEventListener('animationstart', (e) => {
+      if (e.target.classList?.contains('group')) window.entrances[e.target.id] = (window.entrances[e.target.id] || 0) + 1;
+    }, true);
+  });
+  await a.page.reload();
+  await a.page.waitForFunction(() => document.documentElement.classList.contains('settled'), { timeout: 5000 });
+  await sleep(400);
+  // Nearby was there from the start (its one line). The other two are not on the page.
+  assert.deepEqual(await a.page.evaluate(() => window.entrances), { 'nearby-group': 1 });
+  assert.equal(await a.page.$eval('#nearby-group', (e) => getComputedStyle(e).opacity), '1');
+
+  // The first thing added brings "Shared by you" in, with the short fade and no pour.
+  await drop(a, [{ name: 'first.txt', text: 'hello' }]);
+  await a.page.waitForFunction(() => window.entrances['mine-group'] === 1);
+  assert.deepEqual(await a.page.$eval('#mine-group', (e) => {
+    const timing = e.getAnimations()[0]?.effect.getTiming() ?? {};
+    return [timing.duration, timing.delay];
+  }), [220, 0]);
+  assert.deepEqual(await a.page.evaluate(() => window.entrances), { 'nearby-group': 1, 'mine-group': 1 });
+  assert.deepEqual(a.errors, []);
+});
+
 test('device chips say what kind of device it is, and a device that leaves powers down', { skip }, async (t) => {
   const a = await device('Laptop');
   const b = await device('Desk');

@@ -85,7 +85,7 @@ On the same network the local route still wins, because WebRTC prefers it. A dev
 - **Preview** before saving (eye button, or `Space` on a row): images (including SVG and, in Safari, HEIC), video and audio the browser can play, PDFs where the browser has a viewer, text and code (first 1 MB), and CSV/TSV as a table (first 500 rows). `←` `→` step through the list. The file is fetched into memory, not saved; "Save" then writes it without fetching it again. Nothing in a file ever runs: HTML and SVG are shown as text or as an image, and only PDFs go into a frame, with a type the app sets itself
 - **The route**, drawn under the device chips: this device, the local network (or the edge of each network and the internet between them), the other device. Each hop says what is known about it: a network goes by its provider's name, with the public address the link uses there; the middle hop has the round-trip time, the protocol and the encryption ("UDP · DTLS 1.3"), and the speed each way while bytes move; a device has its own address when the browser gives one (it usually keeps local ones to itself), else how much it has sent. Every ring is a button with the rest behind it: the full address and port, what a name stands for, the cipher. Dashes run along the line while bytes move, in the direction they go. It is on the page for the one linked device, or for the chip you pick when there are several. Nothing on it is made up: it comes from what the link reports about itself, what the pairing service says about this device's network, and what the other device says about its own. It is a sketch of the route, not a list of every router on it
 - Pairing by code or QR, and a "Visible on this network" switch. Pairings are remembered on both devices, and hiding doesn't undo them: the pairing panel lists paired devices, and "Unpair all" gives this device a new code and forgets the codes it joined
-- **Activity**: who downloaded, previewed or saved which of your files, and what you downloaded from whom. "Shared by you" rows say "Downloaded by …". Kept only on this device (last 200 entries), with Clear. Names are what each device calls itself, so treat them as labels, not proof of identity
+- **Activity**: who received, previewed or requested which of your files, and what you received from whom. "Shared by you" rows say "Received by …". Kept only on this device (last 200 entries), with Clear. Names are what each device calls itself, so treat them as labels, not proof of identity
 - The pairing panel shows which network the pairing service sees the device on (a short label plus the provider name), so you can tell why two devices don't find each other
 - Works on phones
 - Keyboard: `O` choose files, `I` pair, `/` filter, `↑` `↓` and `↵` on rows, `⌫` to stop sharing
@@ -147,7 +147,7 @@ The version lives in [cli/npm.json](cli/npm.json); raise it before each publish.
 - **The sender's tab must stay open.** The file lives on the sender's device, not on a server. Close the tab and the file is gone for everyone. The app asks before you close a tab that others are linked to.
 - **Both devices must be on the same network.** This is by design.
 - **Speed is about 20 MB/s per link** in Chrome (measured locally). That is the browser's WebRTC data-channel ceiling, and slower than a plain HTTP download on a fast LAN. Tuning chunk size, buffering or the number of channels doesn't change it (measured: all ~45 MB/s on loopback). Two terminals skip it with a TLS socket (see Command line).
-- **Very large files on phones.** A download is assembled in the receiving browser before it is saved. Desktop Chrome moves large downloads to disk; phones may run out of memory with multi-gigabyte files.
+- **Large downloads.** Above 512 MiB, download each file individually in a browser with a save picker (desktop Chrome or Edge), or use the CLI. The receiver streams to disk and displays “Saved” after closing the writer and checking the file size. Remote previews and browser ZIPs are limited to 512 MiB of input. For smaller downloads and ZIPs, “Requested” means the browser took over. Check its download list for completion.
 - **Automatic discovery depends on the public address.** It can miss a device that reaches the internet differently: a phone on mobile data, iCloud Private Relay, a VPN, or one device on IPv4 and the other on IPv6. Pairing by code covers those, and a pairing is remembered. A phone can also send one connection over Wi‑Fi and another over mobile data (seen on an iPhone while the home router could not resolve the site's name). The app notices when its own connections disagree, redials the network one twice, and says so in the pairing panel if it still disagrees.
 - **Download all saves files one by one.** The browser may ask once to allow multiple downloads.
 - **On mobile data you share a public address with strangers.** Carriers put many phones behind one address, so other people's Sharerare tabs can land in your network room. They can never link (no route between you), and devices that only share the network and have never linked are not shown, and are no longer redialed after a few tries. Devices paired by code are always shown, red if they can't be reached.
@@ -258,10 +258,9 @@ There is no build step. The client is plain ES modules. Two third-party assets a
 ## Ideas for later
 
 1. Keep shared files across a page reload (store them in IndexedDB).
-2. Stream very large downloads straight to disk where the browser allows it (File System Access API).
-3. Send a whole folder.
-4. Light theme.
-5. An optional TURN relay for paired devices when no direct path exists (paid per GB; bytes stay encrypted end to end, but they would pass through a server).
+2. Send a whole folder.
+3. Light theme.
+4. An optional TURN relay for paired devices when no direct path exists (paid per GB; bytes stay encrypted end to end, but they would pass through a server).
 
 ## Licence
 

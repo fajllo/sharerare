@@ -156,7 +156,7 @@ test('a dropped file appears on the other device and downloads byte-exact', { sk
 
   assert.equal(createHash('sha256').update(readFileSync(big)).digest('hex'), expectedPattern(SIZE));
   assert.equal(readFileSync(small, 'utf8'), 'pchnąć w tę łódź jeża');
-  await b.page.waitForFunction(() => document.querySelectorAll('#nearby .row .saved').length === 2);
+  await b.page.waitForFunction(() => [...document.querySelectorAll('#nearby .row .meta')].filter((e) => e.textContent === 'Requested').length === 2);
   assert.deepEqual(a.errors, []);
   assert.deepEqual(b.errors, []);
 });
@@ -210,7 +210,7 @@ test('Download all: everything shown, or one device after picking its chip', { s
     assert.equal(createHash('sha256').update(readFileSync(path.join(c.dir, f.name))).digest('hex'), expectedPattern(f.pattern), f.name);
   }
   assert.equal(readdirSync(c.dir).length, 7, 'each file saved once, the note is not a file');
-  await c.page.waitForFunction(() => document.querySelectorAll('#nearby .row .saved').length === 7);
+  await c.page.waitForFunction(() => [...document.querySelectorAll('#nearby .row .meta')].filter((e) => e.textContent === 'Requested').length === 7);
   assert.equal(await label(), null, 'nothing left to download');
   assert.deepEqual([...a.errors, ...b.errors, ...c.errors], []);
 });
@@ -255,7 +255,7 @@ test('Download as .zip: one archive, a folder per device, byte-exact', { skip },
   assert.deepEqual(result.files.map(([n]) => n), ['Studio Mac/Zażółć raport.bin', 'Studio Mac/same (1).bin', 'Studio Mac/same.bin', 'iPad/same.bin', 'iPad/sketch.bin']);
   assert.deepEqual(result.files.map(([, h]) => h).sort(), [3000 * KB + 7, 10 * KB, 11 * KB, 12 * KB, 900 * KB].map(hash).sort());
   assert.equal(Object.fromEntries(result.files)['iPad/sketch.bin'], hash(900 * KB));
-  await c.page.waitForFunction(() => document.querySelectorAll('#nearby .row .saved').length === 5);
+  await c.page.waitForFunction(() => [...document.querySelectorAll('#nearby .row .meta')].filter((e) => e.textContent === 'Requested').length === 5);
 
   // One device picked: its files at the top level, named after it.
   rmSync(c.dir, { recursive: true, force: true });
@@ -348,7 +348,7 @@ test('preview: images, text, tables and audio open in the viewer; nothing from a
   const last = path.join(b.dir, order[3]);
   for (let i = 0; i < 100 && !existsSync(last); i++) await sleep(100);
   assert.ok(existsSync(last));
-  assert.equal(await b.page.$eval('#viewer-save', (e) => e.textContent), 'Saved');
+  assert.equal(await b.page.$eval('#viewer-save', (e) => e.textContent), 'Save again');
   assert.equal(await a.page.evaluate(() => window.sharerare.mesh.uploads.size), 0, 'nothing sent again');
 
   // Esc closes; focus goes back to the row. Space on a row reopens it.
@@ -359,7 +359,7 @@ test('preview: images, text, tables and audio open in the viewer; nothing from a
   await b.page.waitForFunction(() => !document.querySelector('#viewer').hidden);
   await b.page.keyboard.press(' ');
   await b.page.waitForFunction(() => document.querySelector('#viewer').hidden);
-  await b.page.waitForFunction((n) => [...document.querySelectorAll('#nearby .row')].find((r) => r.querySelector('.name').textContent === n)?.querySelector('.meta .saved'), {}, order[3]);
+  await b.page.waitForFunction((n) => [...document.querySelectorAll('#nearby .row')].find((r) => r.querySelector('.name').textContent === n)?.querySelector('.meta')?.textContent === 'Requested', {}, order[3]);
 
   // Your own files preview straight from memory.
   await a.page.click('#mine .row.previewable .btn.peek');
@@ -429,7 +429,7 @@ test('internet links are opt-in, only for paired devices, and the same network s
   assert.deepEqual([...a.errors, ...b.errors, ...c.errors], []);
 });
 
-test('activity: the sender sees who downloaded, previewed and saved what; it survives a reload', { skip }, async (t) => {
+test('activity: the sender sees who received, previewed and requested what; it survives a reload', { skip }, async (t) => {
   const a = await device('Laptop');
   const b = await device('Phone');
   t.after(() => Promise.all([a.close(), b.close()]));
@@ -444,18 +444,18 @@ test('activity: the sender sees who downloaded, previewed and saved what; it sur
 
   // A plain download.
   await (await rowOn(b, 'nearby', 'report.bin')).$eval('.actions .btn:not(.peek)', (x) => x.click());
-  await a.page.waitForFunction(() => document.querySelector('#log .log-text')?.textContent === 'Phone downloaded report.bin');
-  assert.deepEqual(await logText(b), ['Downloaded report.bin from Laptop']);
-  await a.page.waitForFunction(() => [...document.querySelectorAll('#mine .row')].some((r) => r.querySelector('.from').textContent === 'Downloaded by Phone'));
+  await a.page.waitForFunction(() => document.querySelector('#log .log-text')?.textContent === 'Phone received report.bin');
+  assert.deepEqual(await logText(b), ['Received report.bin from Laptop']);
+  await a.page.waitForFunction(() => [...document.querySelectorAll('#mine .row')].some((r) => r.querySelector('.from').textContent === 'Received by Phone'));
 
   // A preview, then Save from the viewer.
   await (await rowOn(b, 'nearby', 'notes.txt')).$eval('.btn.peek', (x) => x.click());
   await b.page.waitForFunction(() => document.querySelector('#viewer-body pre')?.textContent === 'hello');
   await a.page.waitForFunction(() => document.querySelector('#log .log-text')?.textContent === 'Phone previewed notes.txt');
   await b.page.click('#viewer-save');
-  await a.page.waitForFunction(() => document.querySelector('#log .log-text')?.textContent === 'Phone saved notes.txt');
-  assert.deepEqual(await logText(a), ['Phone saved notes.txt', 'Phone previewed notes.txt', 'Phone downloaded report.bin']);
-  assert.deepEqual(await logText(b), ['Saved notes.txt from Laptop', 'Downloaded report.bin from Laptop']);
+  await a.page.waitForFunction(() => document.querySelector('#log .log-text')?.textContent === 'Phone requested notes.txt');
+  assert.deepEqual(await logText(a), ['Phone requested notes.txt', 'Phone previewed notes.txt', 'Phone received report.bin']);
+  assert.deepEqual(await logText(b), ['Requested notes.txt from Laptop', 'Received report.bin from Laptop']);
   assert.equal(await a.page.$eval('#log-count', (e) => e.textContent), '3');
   assert.match(await a.page.$eval('#log .log-size', (e) => e.textContent), /B$/);
 
@@ -1051,4 +1051,72 @@ test('paired devices on different networks tell each other what is missing; a st
   assert.deepEqual(await a.page.evaluate(() => [window.sharerare.mesh.peers.get('y'.repeat(24)).about, window.sharerare.mesh.peers.get('z'.repeat(24)).about ?? null]), [{ wan: false, net: null }, null]);
   assert.deepEqual(stranger.about(), [], 'the stranger was told nothing');
   assert.deepEqual(a.errors, []);
+});
+
+
+test('a blocked browser download never claims to be saved', { skip }, async (t) => {
+  const a = await device('Source');
+  const b = await device('Receiver');
+  t.after(() => Promise.all([a.close(), b.close()]));
+  const cdp = await b.page.createCDPSession();
+  await cdp.send('Browser.setDownloadBehavior', { behavior: 'deny', browserContextId: b.context.id, eventsEnabled: true });
+  const cancelled = new Promise((resolve) => cdp.on('Browser.downloadProgress', (e) => {
+    if (e.state === 'canceled') resolve(e.receivedBytes);
+  }));
+  await drop(a, [{ name: 'blocked.bin', pattern: 12345 }]);
+  await b.page.waitForSelector('#nearby .row .primary');
+  await b.page.click('#nearby .row .primary');
+  assert.equal(await cancelled, 0);
+  assert.equal(await b.page.$eval('#nearby .meta', (e) => e.textContent), 'Requested');
+  assert.doesNotMatch(await b.page.$eval('#log', (e) => e.textContent), /Saved|Downloaded/);
+  assert.equal(existsSync(path.join(b.dir, 'blocked.bin')), false);
+});
+
+test('large remote files require a picker, including batch, ZIP and preview', { skip }, async (t) => {
+  const a = await device('Source');
+  const b = await device('Receiver');
+  t.after(() => Promise.all([a.close(), b.close()]));
+  await waitLinked(a, ['Receiver']);
+  await a.page.evaluate(() => {
+    for (const size of [512 * 1024 ** 2 + 1, 4500000000]) {
+      const id = String(size);
+      window.sharerare.shelf.set(id, { id, name: id + '.mp4', kind: 'file', size, addedAt: Date.now() });
+    }
+    window.sharerare.mesh.announce();
+  });
+  await b.page.waitForFunction(() => document.querySelectorAll('#nearby .row').length === 2);
+  await b.page.evaluate(() => { window.showSaveFilePicker = undefined; });
+  await b.page.click('#nearby .row .primary');
+  await b.page.waitForFunction(() => document.querySelector('#toasts').textContent.includes('desktop Chrome'));
+  await b.page.click('#get-all');
+  await b.page.click('#get-zip');
+  assert.equal(await b.page.$('#nearby .peek'), null);
+  assert.equal(await b.page.evaluate(() => window.sharerare.mesh.downloads.size), 0);
+  assert.equal(await b.page.$('#nearby .saved'), null);
+});
+
+test('failed final write shows Retry and does not acknowledge a save', { skip }, async (t) => {
+  const a = await device('Source');
+  const b = await device('Receiver');
+  t.after(() => Promise.all([a.close(), b.close()]));
+  await drop(a, [{ name: 'retry.bin', pattern: 12345 }]);
+  await b.page.waitForSelector('#nearby .row .primary');
+  // Inject a failing sink for a small transfer to exercise the real UI and channel.
+  await b.page.evaluate(() => {
+    const { mesh } = window.sharerare;
+    const [peer] = mesh.peers.values();
+    mesh.download(peer.id, peer.shelf[0], { sink: {
+      disk: true, async write() {}, async abort() { window.aborted = true; },
+      close: () => new Promise((_, reject) => { window.failClose = () => reject(new Error('full')); }),
+    } });
+  });
+  await b.page.waitForFunction(() => window.failClose && document.querySelector('#nearby .meta').textContent === 'Saving…');
+  assert.equal(await a.page.evaluate(() => window.sharerare.mesh.uploads.size), 1);
+  await b.page.evaluate(() => window.failClose());
+  await b.page.waitForFunction(() => window.aborted && document.querySelector('#nearby .meta').textContent === 'Failed');
+  assert.equal(await b.page.$eval('#nearby .actions button', (e) => e.textContent), 'Retry');
+  await a.page.waitForFunction(() => window.sharerare.mesh.uploads.size === 0);
+  assert.doesNotMatch(await a.page.$eval('#log', (e) => e.textContent), /received|saved|downloaded/);
+  assert.equal(await b.page.$('#nearby .saved'), null);
+  assert.equal(await b.page.$('#log .log-text'), null);
 });

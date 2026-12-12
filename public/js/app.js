@@ -219,7 +219,9 @@ function defaultName() {
 
 const me = { name: store.get('sr-name') || defaultName(), kind: ownKind(navigator.userAgent, navigator.maxTouchPoints) };
 const shelf = new Map(); // id -> { id, name, size, type, kind, text, thumb, addedAt, blob }
-const saved = new Set(); // download keys already saved to disk and released
+const saved = new Set(); // verified disk writes only
+const requested = new Set(); // handed to the browser's download manager
+const choosing = new Set();
 let filter = '';
 let only = null; // peer id: show (and download) just this device's items
 
@@ -335,14 +337,60 @@ function removeMine(item) {
 
 // ---------- downloads ----------
 
+// A Blob URL cannot report a failed or blocked browser download. Keep a
+// conservative cap on the in-browser path, including remote previews and ZIPs.
+const BUFFER_LIMIT = 512 * 1024 ** 2;
+const needsDisk = (item) => item.size > BUFFER_LIMIT;
+
+async function downloadToDisk(peerId, item, key) {
+  if (choosing.has(key)) return;
+  if (typeof window.showSaveFilePicker !== 'function') {
+    toast('This browser cannot save files over 512 MiB directly. Open this page in desktop Chrome or Edge, or use the CLI.', { bad: true });
+    return;
+  }
+  choosing.add(key);
+  let writer, started = false;
+  try {
+    const handle = await window.showSaveFilePicker({ suggestedName: cleanSegment(item.name) });
+    writer = await handle.createWritable();
+    const sink = {
+      disk: true,
+      write: (chunk) => writer.write(chunk),
+      abort: () => writer.abort(),
+      async close() {
+        await writer.close();
+        if ((await handle.getFile()).size !== item.size) throw new Error('Incomplete file');
+      },
+    };
+    if (!isBusy(mesh.downloads.get(key)) && mesh.download(peerId, item, { sink })) {
+      started = true;
+      return;
+    }
+    toast('That device is not linked right now', { bad: true });
+  } catch (error) {
+    if (error?.name !== 'AbortError') toast('Could not open the file for writing. Check permissions and try again.', { bad: true });
+  } finally {
+    choosing.delete(key);
+    if (writer && !started) await writer.abort().catch(() => {});
+  }
+}
+
 function startDownload(peerId, item) {
   const key = `${peerId}:${item.id}`;
   const existing = mesh.downloads.get(key);
   // Already arriving for a preview: keep it, and save it when it lands.
-  if (isBusy(existing) && !existing.sink) { existing.preview = false; return; }
+  if (isBusy(existing)) {
+    if (!existing.sink) existing.preview = false;
+    return;
+  }
   if (existing?.state === 'done' && existing.blob) return saveToDisk(existing);
   saved.delete(key);
+  requested.delete(key);
   queued.delete(key);
+  if (needsDisk(item)) {
+    updateNearbyRow(key);
+    return downloadToDisk(peerId, item, key);
+  }
   if (!mesh.download(peerId, item)) toast('That device is not linked right now', { bad: true });
 }
 
@@ -350,15 +398,16 @@ function startDownload(peerId, item) {
 // doesn't open dozens of channels at once.
 const queued = new Set(); // row keys, in order
 const MAX_PARALLEL = 3;
-const isBusy = (d) => d && (d.state === 'starting' || d.state === 'active');
+const isBusy = (d) => d && (d.state === 'starting' || d.state === 'active' || d.state === 'saving');
 const wanted = ({ key, item }) => {
-  if (item.kind === 'text' || queued.has(key) || saved.has(key)) return false;
-  const d = mesh.downloads.get(key);
-  return !isBusy(d) && !(d?.state === 'done' && d.saved);
+  if (item.kind === 'text' || queued.has(key) || saved.has(key) || requested.has(key)) return false;
+  return !isBusy(mesh.downloads.get(key));
 };
 
 function downloadAll(entries) {
-  const batch = entries.filter(wanted);
+  const pending = entries.filter(wanted);
+  const batch = pending.filter((e) => !needsDisk(e.item));
+  if (batch.length < pending.length) toast('Download files over 512 MiB individually to choose where to save each one.', { bad: true });
   if (!batch.length) return;
   for (const e of batch.filter((x) => mesh.downloads.get(x.key)?.blob)) saveToDisk(mesh.downloads.get(e.key)); // already here from a preview
   batch.splice(0, batch.length, ...batch.filter((x) => !mesh.downloads.get(x.key)?.blob));
@@ -376,7 +425,7 @@ function pumpQueue() {
     queued.delete(key);
     const entry = nearbyIndex.get(key);
     const sink = zipJob?.paths.has(key) ? new EntrySink() : null;
-    if (!entry || !mesh.download(entry.peer.id, entry.item, { sink })) { // gone or unlinked: skip it
+    if (!entry || needsDisk(entry.item) || !mesh.download(entry.peer.id, entry.item, { sink })) { // gone or unlinked: skip it
       if (sink) settleZip(key, null);
       continue;
     }
@@ -409,6 +458,9 @@ function zipAll(entries) {
   if (zipJob) return;
   const files = entries.filter((e) => e.item.kind !== 'text' && !queued.has(e.key) && !isBusy(mesh.downloads.get(e.key)));
   if (!files.length) return;
+  if (files.reduce((total, e) => total + e.item.size, 0) > BUFFER_LIMIT) {
+    return toast('This ZIP would exceed 512 MiB. Download files individually instead.', { bad: true });
+  }
   const devices = new Set(files.map((e) => e.peer.id));
   const used = new Set();
   const stamp = new Date().toISOString().slice(0, 16).replace('T', ' ').replace(':', '.');
@@ -420,7 +472,7 @@ function zipAll(entries) {
     ready: new Map(),
     failed: [],
   };
-  for (const e of files) { saved.delete(e.key); queued.add(e.key); }
+  for (const e of files) { saved.delete(e.key); requested.delete(e.key); queued.add(e.key); }
   pumpQueue();
   render();
 }
@@ -436,23 +488,32 @@ function settleZip(key, sink) {
   zipJob = null;
   const entries = [...job.paths.keys()].filter((k) => job.ready.has(k)).map((k) => job.ready.get(k));
   if (entries.length) {
-    saveBlob(buildZip(entries), job.name);
+    try {
+      saveBlob(buildZip(entries), job.name);
+      for (const key of job.ready.keys()) { requested.add(key); updateNearbyRow(key); }
+    } catch {
+      toast('Could not start the ZIP download. Try downloading individual files.', { bad: true });
+      return renderBatch();
+    }
     const total = entries.reduce((n, e) => n + e.size, 0);
     toast(job.failed.length
-      ? `Saved ${entries.length} of ${job.paths.size} files in ${job.name}. ${job.failed.length} could not be downloaded.`
-      : `Saved ${job.name} (${entries.length} files, ${fmtSize(total)})`, { bad: job.failed.length > 0 });
+      ? `Requested ${entries.length} of ${job.paths.size} files in ${job.name}. ${job.failed.length} could not be downloaded.`
+      : `Download requested. Check your browser for ${job.name} (${entries.length} files, ${fmtSize(total)})`, { bad: job.failed.length > 0 });
   } else toast('None of the files could be downloaded, so no .zip was made', { bad: true });
   renderBatch();
 }
 
 function saveToDisk(d) {
-  if (d.asPreview && !d.saved) {
-    record({ dir: 'in', what: 'saved', who: peerName(mesh.peers.get(d.peerId)), file: d.name, size: d.size });
-    mesh.tellSaved(d.peerId, d.itemId);
+  try {
+    saveBlob(d.blob, d.name);
+    if (d.asPreview && !requested.has(d.key)) {
+      record({ dir: 'in', what: 'requested', who: peerName(mesh.peers.get(d.peerId)), file: d.name, size: d.size });
+      mesh.tellRequested(d.peerId, d.itemId);
+    }
+    requested.add(d.key);
+  } catch {
+    toast('Could not start the download. Check browser permissions and try again.', { bad: true });
   }
-  saveBlob(d.blob, d.name);
-  d.saved = true;
-  saved.add(d.key);
   updateNearbyRow(d.key);
 }
 
@@ -469,9 +530,12 @@ function onTransfer(d) {
   const row = rowFor(d.key);
   if (d.state === 'done' && !d.logged && !d.asPreview) {
     d.logged = true;
-    record({ dir: 'in', what: 'downloaded', who: peerName(mesh.peers.get(d.peerId)), file: d.name, size: d.size });
+    record({ dir: 'in', what: d.sink?.disk ? 'saved' : 'received', who: peerName(mesh.peers.get(d.peerId)), file: d.name, size: d.size });
   }
-  if (d.sink && !isBusy(d) && !d.handled) {
+  if (d.sink?.disk && d.state === 'done') {
+    saved.add(d.key);
+    mesh.forgetDownload(d.key);
+  } else if (d.sink instanceof EntrySink && !isBusy(d) && !d.handled) {
     // Part of a .zip: the bytes went into the archive, not to their own file.
     d.handled = true;
     if (d.state === 'done' && row) {
@@ -482,7 +546,6 @@ function onTransfer(d) {
     if (d.state === 'error') toast(`${d.name}: ${d.error}`, { bad: true });
     if (d.state === 'done' || d.state === 'error') settleZip(d.key, d.state === 'done' ? d.sink : null);
     mesh.forgetDownload(d.key);
-    if (d.state === 'done') saved.add(d.key);
   } else if (d.state === 'done' && !d.handled) {
     d.handled = true;
     if (!d.preview) saveToDisk(d);
@@ -496,7 +559,6 @@ function onTransfer(d) {
       if (mesh.downloads.get(d.key) !== d) return;
       if (viewer.key === d.key) return setTimeout(release, 30_000); // still on screen
       mesh.forgetDownload(d.key);
-      if (d.saved) saved.add(d.key);
       updateNearbyRow(d.key);
     }, 120_000);
   }
@@ -810,8 +872,9 @@ const nearbyIndex = new Map();
 
 function updateNearby(node, { key, peer, item }) {
   const d = mesh.downloads.get(key);
-  const state = queued.has(key) ? 'queued' : d ? d.state : saved.has(key) ? 'saved' : 'idle';
-  const busy = state === 'starting' || state === 'active';
+  const state = queued.has(key) ? 'queued' : d ? d.state : saved.has(key) ? 'saved' : requested.has(key) ? 'requested' : 'idle';
+  const busy = !!isBusy(d);
+  const handedOff = requested.has(key);
   node.className = `row ${busy ? 'active' : state}`;
 
   setSignature(node.querySelector('.glyph-slot'), `${item.thumb ? 't' : ''}${item.kind}${item.name}`, () => [glyphFor(item)]);
@@ -829,22 +892,26 @@ function updateNearby(node, { key, peer, item }) {
   } else if (state === 'starting') meta.textContent = 'Starting';
   else if (state === 'queued') meta.textContent = 'Queued';
   else if (state === 'error') meta.textContent = 'Failed';
-  else if ((state === 'done' && d.saved) || state === 'saved') setSignature(meta, 'saved', () => [el('span', { class: 'saved' }, icon('check', 'check'), 'Saved')]);
+  else if (state === 'saving') meta.textContent = 'Saving…';
+  else if (handedOff) meta.textContent = 'Requested';
+  else if (state === 'saved') setSignature(meta, 'saved', () => [el('span', { class: 'saved' }, icon('check', 'check'), 'Saved')]);
   else if (state === 'done') meta.textContent = fmtSize(item.size);
   else meta.textContent = item.kind === 'text' ? (urlOf(item.text || '') ? 'Link' : 'Note') : fmtSize(item.size);
-  if (!(state === 'done' && d.saved) && state !== 'saved') meta._sig = null;
+  meta.title = handedOff ? 'Check your browser’s downloads to confirm the save' : '';
+  if (state !== 'saved') meta._sig = null;
 
   node.querySelector('.wire b').style.transform = `scaleX(${busy && d.size ? d.received / d.size : state === 'done' ? 1 : 0})`;
 
-  const canPreview = !!previewKind(item);
+  const canPreview = !needsDisk(item) && !!previewKind(item);
   node.classList.toggle('previewable', canPreview);
-  setSignature(node.querySelector('.actions'), `${state}:${item.kind}:${d?.saved ? 's' : ''}:${canPreview}`, () => {
+  setSignature(node.querySelector('.actions'), `${state}:${item.kind}:${handedOff ? 's' : ''}:${canPreview}`, () => {
     if (item.kind === 'text') return [copyButton(item.text || '')];
+    if (state === 'saving') return [];
     if (busy) return [el('button', { class: 'btn sm ghost', type: 'button', onclick: () => mesh.cancelDownload(key) }, 'Cancel')];
     const eye = canPreview ? previewButton(() => openViewer(key)) : null;
     if (state === 'queued') return [el('button', { class: 'btn sm ghost', type: 'button', onclick: () => { queued.delete(key); updateNearbyRow(key); renderBatch(); } }, 'Cancel')];
-    if (state === 'done') return [eye, el('button', { class: `btn sm${d.saved ? '' : ' primary'}`, type: 'button', onclick: () => saveToDisk(d) }, d.saved ? 'Save again' : 'Save')];
-    const label = state === 'error' ? 'Retry' : state === 'saved' ? 'Download again' : 'Download';
+    if (state === 'done') return [eye, el('button', { class: `btn sm${handedOff ? '' : ' primary'}`, type: 'button', onclick: () => saveToDisk(d) }, handedOff ? 'Save again' : 'Save')];
+    const label = state === 'error' ? 'Retry' : state === 'saved' || handedOff ? 'Download again' : 'Download';
     return [eye, el('button', { class: `btn sm${state === 'idle' ? ' primary' : ''}`, type: 'button', onclick: () => startDownload(peer.id, item) }, label)];
   });
 }
@@ -994,7 +1061,7 @@ function renderBatch() {
     const done = zipJob.ready.size + zipJob.failed.length;
     all.hidden = false;
     all.disabled = true;
-    set(all, `Zipping ${done} of ${zipJob.paths.size}`, 'The .zip is saved when every file has arrived');
+    set(all, `Zipping ${done} of ${zipJob.paths.size}`, 'The ZIP download starts after every file arrives');
     zip.hidden = false;
     set(zip, 'Cancel', 'Stop making the .zip');
   } else if (queued.size) {
@@ -1007,7 +1074,7 @@ function renderBatch() {
     all.hidden = ready < 2;
     all.disabled = false;
     // On a phone the picked chip already says which device; keep the label short.
-    set(all, who && !narrow.matches ? `Download all from ${who}` : filter.trim() ? `Download ${ready} shown` : 'Download all', `${ready} files${who ? ` from ${who}` : ''}, each saved on its own`);
+    set(all, who && !narrow.matches ? `Download all from ${who}` : filter.trim() ? `Download ${ready} shown` : 'Download all', `${ready} files${who ? ` from ${who}` : ''}, each downloaded separately`);
     zip.hidden = zipReady < 2;
     set(zip, all.hidden ? 'Download as .zip' : '.zip', `${zipReady} files in one .zip`);
   }
@@ -1159,7 +1226,7 @@ mesh.addEventListener('upload', (e) => {
     loggedUploads.add(u);
     const item = shelf.get(u.itemId);
     const who = peerName(mesh.peers.get(u.peerId));
-    const what = u.done ? (u.preview ? 'previewed' : 'downloaded') : 'stopped';
+    const what = u.done ? (u.preview ? 'previewed' : 'received') : 'stopped';
     if (item && (u.done || !u.preview)) record({ dir: 'out', what, who, file: item.name, size: item.size, item: item.id });
   }
   if (uploadQueued) return;
@@ -1441,9 +1508,9 @@ function record(entry) {
 }
 
 function downloadedBy(itemId) {
-  const who = [...new Set(activity.filter((x) => x.dir === 'out' && x.item === itemId && (x.what === 'downloaded' || x.what === 'saved')).map((x) => x.who))];
+  const who = [...new Set(activity.filter((x) => x.dir === 'out' && x.item === itemId && (x.what === 'downloaded' || x.what === 'received' || x.what === 'saved')).map((x) => x.who))];
   if (!who.length) return '';
-  return `Downloaded by ${who.length <= 2 ? who.join(' and ') : `${who[0]} and ${who.length - 1} more`}`;
+  return `Received by ${who.length <= 2 ? who.join(' and ') : `${who[0]} and ${who.length - 1} more`}`;
 }
 
 const timeFmt = new Intl.DateTimeFormat(undefined, { hour: '2-digit', minute: '2-digit' });
@@ -1461,7 +1528,7 @@ function logSentence(x) {
     const verb = { downloaded: 'downloaded', previewed: 'previewed', saved: 'saved', stopped: 'stopped downloading' }[x.what] || x.what;
     return [who, ` ${verb} `, file];
   }
-  return [x.what === 'saved' ? 'Saved ' : 'Downloaded ', file, ' from ', who];
+  return [x.what === 'saved' ? 'Saved ' : x.what === 'received' ? 'Received ' : x.what === 'requested' ? 'Requested ' : 'Downloaded ', file, ' from ', who];
 }
 
 function renderLog(fresh = false) {
@@ -1491,9 +1558,9 @@ $('log-clear').addEventListener('click', () => {
   render();
   toast('Activity cleared', { action: 'Undo', onAction: () => { activity = before; store.set('sr-log', JSON.stringify(activity)); renderLog(); render(); } });
 });
-mesh.addEventListener('saved', (e) => {
+mesh.addEventListener('requested', (e) => {
   const item = shelf.get(e.detail.itemId);
-  if (item) record({ dir: 'out', what: 'saved', who: peerName(mesh.peers.get(e.detail.peerId)), file: item.name, size: item.size, item: item.id });
+  if (item) record({ dir: 'out', what: 'requested', who: peerName(mesh.peers.get(e.detail.peerId)), file: item.name, size: item.size, item: item.id });
 });
 renderLog();
 
@@ -1567,7 +1634,7 @@ function viewerList(key) {
 
 function openViewer(key) {
   const entry = viewerEntry(key);
-  if (!entry || !previewKind(entry.item)) return;
+  if (!entry || (!entry.mine && needsDisk(entry.item)) || !previewKind(entry.item)) return;
   if (viewerEl.hidden) {
     viewer.back = document.activeElement;
     document.documentElement.classList.add('viewing');
@@ -1581,7 +1648,7 @@ function openViewer(key) {
       // Queued by "Download all": fetch it now, and it still gets saved.
       const wasQueued = queued.delete(key);
       const started = mesh.download(entry.peer.id, entry.item, { preview: !wasQueued });
-      if (started) saved.delete(key);
+      if (started) { saved.delete(key); requested.delete(key); }
     } else if (isBusy(d) && !d.sink) d.preview = d.preview ?? !queued.has(key);
   }
   viewerShow();
@@ -1637,7 +1704,7 @@ async function viewerShow() {
   const save = $('viewer-save');
   save.hidden = entry.mine;
   save.disabled = !blob;
-  save.textContent = d?.saved ? 'Saved' : 'Save';
+  save.textContent = requested.has(key) ? 'Save again' : 'Save';
 
   const wire = $('viewer-wire');
   const body = $('viewer-body');

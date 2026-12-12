@@ -27,6 +27,9 @@ const HEARTBEAT_TIMEOUT = 75_000;
 const BUFFER_HIGH = 2 * 1024 * 1024;
 const BUFFER_LOW = 512 * 1024;
 const READ_BLOCK = 4 * 1024 * 1024;
+// The WebRTC send buffer only measures network congestion. Limit uncommitted
+// disk writes independently, including when an older sender ignores credits.
+const WRITE_WINDOW = 16 * 1024 * 1024;
 const COALESCE_BYTES = 32 * 1024 * 1024;
 const MAX_SHELF_ITEMS = 500;
 const MAX_TEXT = 20_000;
@@ -703,6 +706,8 @@ export class Mesh extends EventTarget {
         this.emit('shelf');
       } else if (msg.t === 'bye') {
         this.removePeer(peer);
+      } else if (msg.t === 'requested' && typeof msg.id === 'string') {
+        this.emit('requested', { peerId: peer.id, itemId: msg.id.slice(0, 40) });
       } else if (msg.t === 'saved' && typeof msg.id === 'string') {
         // The other device saved something it had only previewed.
         this.emit('saved', { peerId: peer.id, itemId: msg.id.slice(0, 40) });
@@ -799,20 +804,19 @@ export class Mesh extends EventTarget {
 
   // ---------- receiving a file ----------
 
-  // sink: optional { write(ArrayBuffer), close(), abort() }. With a sink the
-  // bytes go straight to it (the command-line client writes to disk) instead
-  // of being collected into a Blob.
-  // Tell the sender that a file we fetched for a preview was saved after all.
-  tellSaved(peerId, itemId) {
+  // A preview was passed to the browser's download manager.
+  tellRequested(peerId, itemId) {
     const peer = this.peers.get(peerId);
-    if (peer) this.send(peer, { t: 'saved', id: itemId });
+    if (peer) this.send(peer, { t: 'requested', id: itemId });
   }
 
+  // A sink accepts write(ArrayBuffer), close() and abort(). Disk sinks opt
+  // into flow control. The CLI and ZIP sinks still complete synchronously.
   download(peerId, item, { sink = null, preview = false } = {}) {
     const peer = this.peers.get(peerId);
     const key = `${peerId}:${item.id}`;
     const existing = this.downloads.get(key);
-    if (existing && (existing.state === 'starting' || existing.state === 'active')) return existing;
+    if (existing && (existing.state === 'starting' || existing.state === 'active' || existing.state === 'saving')) return existing;
     if (!peer?.pc || peer.state !== 'connected') return null;
 
     const d = {
@@ -829,7 +833,7 @@ export class Mesh extends EventTarget {
       // bytes. The answer comes back the same way, so a browser never sees it.
       const fast = this.fastOffer && !preview ? await Promise.resolve().then(() => this.fastOffer(peer, d)).catch(() => null) : null;
       if (d.state !== 'starting' || channel.readyState !== 'open') return d.fastClose?.();
-      channel.send(JSON.stringify({ get: item.id, ...(preview ? { preview: true } : {}), ...(fast ? { tcp: fast } : {}) }));
+      channel.send(JSON.stringify({ get: item.id, ...(preview ? { preview: true } : {}), ...(sink?.disk ? { credits: true } : {}), ...(fast ? { tcp: fast } : {}) }));
     };
     channel.onmessage = (e) => {
       if (d.state !== 'starting' && d.state !== 'active') return;
@@ -837,8 +841,10 @@ export class Mesh extends EventTarget {
         let msg;
         try { msg = JSON.parse(e.data); } catch { return; }
         if (msg.err) return this.endDownload(d, 'error', 'No longer shared');
-        if (Number.isFinite(msg.size)) {
-          d.size = msg.size;
+        if (d.state === 'starting' && Number.isFinite(msg.size)) {
+          if (!Number.isSafeInteger(msg.size) || msg.size !== d.size) {
+            return this.endDownload(d, 'error', 'The file changed on the other device');
+          }
           d.state = 'active';
           d.startedAt = performance.now();
           if (d.size === 0) return this.finishDownload(d);
@@ -863,13 +869,36 @@ export class Mesh extends EventTarget {
     peer.rx += bytes;
     if (d.received > d.size) return this.endDownload(d, 'error', 'Transfer was corrupted');
     if (d.sink) {
-      try { d.sink.write(data); } catch { return this.endDownload(d, 'error', 'Could not write the file'); }
+      // Existing CLI and ZIP sinks are synchronous. Serialize async writes,
+      // and release credit only after the corresponding bytes reach the sink.
+      if (d.received - (d.written || 0) > 4 * WRITE_WINDOW) {
+        return this.endDownload(d, 'error', 'Disk too slow. Refresh both devices and retry');
+      }
+      const written = d.received;
+      try {
+        const pending = d.pending
+          ? d.pending.then(() => { if (d.state === 'active' || d.state === 'saving') return d.sink.write(data); })
+          : d.sink.write(data);
+        if (pending?.then) {
+          d.pending = Promise.resolve(pending).then(() => {
+            d.written = written;
+            if (d.sink.disk && d.state === 'active' && written - (d.credited || 0) >= READ_BLOCK) {
+              d.credited = written;
+              d.channel.send(JSON.stringify({ written }));
+            }
+          }).catch(() => {
+            if (d.state === 'active' || d.state === 'saving') this.endDownload(d, 'error', 'Could not write the file');
+          });
+        } else d.written = written;
+      } catch { return this.endDownload(d, 'error', 'Could not write the file'); }
     } else {
       d.loose.push(data);
       d.looseBytes += bytes;
       // Fold chunks into a Blob now and then so the browser can move them
       // off the JS heap (Chrome spills large blobs to disk).
-      if (d.looseBytes >= COALESCE_BYTES) this.coalesce(d);
+      try {
+        if (d.looseBytes >= COALESCE_BYTES) this.coalesce(d);
+      } catch { return this.endDownload(d, 'error', 'Could not buffer the file'); }
     }
     const elapsed = (performance.now() - d.startedAt) / 1000;
     d.speed = elapsed > 0.25 ? d.received / elapsed : 0;
@@ -884,14 +913,24 @@ export class Mesh extends EventTarget {
     d.looseBytes = 0;
   }
 
-  finishDownload(d) {
-    if (d.sink) {
-      try { d.sink.close(); } catch { return this.endDownload(d, 'error', 'Could not write the file'); }
-    } else {
-      this.coalesce(d);
-      d.blob = new Blob(d.parts, { type: d.type });
-      d.parts = [];
-    }
+  async finishDownload(d) {
+    try {
+      if (d.sink) {
+        if (d.pending || d.sink.disk) {
+          d.state = 'saving';
+          this.emit('transfer', d);
+          await d.pending;
+          if (d.state !== 'saving') return;
+        }
+        const closed = d.sink.close();
+        if (closed?.then) await closed;
+      } else {
+        this.coalesce(d);
+        d.blob = new Blob(d.parts, { type: d.type });
+        d.parts = [];
+      }
+    } catch { return this.endDownload(d, 'error', 'Could not finish writing the file. Check free space and retry'); }
+    if (d.state !== 'saving' && d.state !== 'active') return;
     try { d.channel.send(JSON.stringify({ done: true })); } catch {}
     this.endDownload(d, 'done');
   }
@@ -902,7 +941,7 @@ export class Mesh extends EventTarget {
     try { d.fastClose?.(); } catch {}
     if (state !== 'done') {
       d.parts = []; d.loose = []; d.blob = null;
-      try { d.sink?.abort(); } catch {}
+      try { Promise.resolve(d.sink?.abort()).catch(() => {}); } catch {}
     }
     const channel = d.channel;
     // Let the 'done' message flush before closing.
@@ -929,6 +968,11 @@ export class Mesh extends EventTarget {
       if (typeof e.data !== 'string') return;
       let msg;
       try { msg = JSON.parse(e.data); } catch { return; }
+      if (upload?.credits && Number.isSafeInteger(msg.written) && msg.written > upload.written && msg.written <= upload.sent) {
+        upload.written = msg.written;
+        upload.resume?.();
+        return;
+      }
       if (msg.done) {
         if (upload) { upload.sent = upload.size; upload.done = true; this.endUpload(upload); }
         try { channel.close(); } catch {}
@@ -941,6 +985,8 @@ export class Mesh extends EventTarget {
         return;
       }
       upload = { peerId: peer.id, itemId: msg.get, size: blob.size, sent: 0, channel, preview: msg.preview === true, done: false };
+      upload.credits = msg.credits === true;
+      upload.written = 0;
       this.uploads.add(upload);
       channel.send(JSON.stringify({ size: blob.size }));
       this.emit('upload', upload);
@@ -958,6 +1004,11 @@ export class Mesh extends EventTarget {
     const chunk = Math.max(16_384, Math.min(max, 256 * 1024));
     channel.bufferedAmountLowThreshold = BUFFER_LOW;
     for (let offset = 0; offset < blob.size; offset += READ_BLOCK) {
+      while (upload.credits && offset - upload.written >= WRITE_WINDOW) {
+        if (!this.uploads.has(upload) || channel.readyState !== 'open') return;
+        await new Promise((resolve) => { upload.resume = resolve; });
+        upload.resume = null;
+      }
       const block = await blob.slice(offset, offset + READ_BLOCK).arrayBuffer();
       for (let i = 0; i < block.byteLength; i += chunk) {
         if (channel.readyState !== 'open') return;
@@ -980,6 +1031,7 @@ export class Mesh extends EventTarget {
 
   endUpload(upload) {
     if (!this.uploads.delete(upload)) return;
+    upload.resume?.();
     this.emit('upload', upload);
   }
 }
